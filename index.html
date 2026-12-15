@@ -1,0 +1,1784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Blockudoku</title>
+<meta name="claude:search" content="Blockudoku, a 9x9 block puzzle game. Drag or tap three shapes onto the grid and clear full rows, columns or 3x3 boxes for points, with combo and streak bonuses. Empty cells glow when a row, column or box is 1-2 cells from clearing. An Auto button lets the engine play 150 moves at a watchable speed with pause, speed and stop. A 🎓 Coach mode shows board health chips (holes, room, risk) and grades each move with a plain-language reason. Has a Hint button, undo, and a Claude plays button where Claude chooses the next moves. Light and dark theme, sound effects, saved progress. Looks like a blue wooden-block Sudoku crossed with Tetris." />
+<style>
+  :root {
+    --bg-app: #f3f5f8;
+    --bg-surface: #ffffff;
+    --bg-cell-light: #ffffff;
+    --bg-cell-shaded: #e8eef6;
+    --border-grid-thin: #cfd8e3;
+    --border-grid-thick: #7c90a8;
+    --border-board: #637792;
+    --text-primary: #1e293b;
+    --text-secondary: #64748b;
+    --accent: #2563eb;
+    --accent-text: #2563eb;
+    --amber: #f59e0b;
+    --tile-top: #3b6fd8;
+    --tile-mid: #2753b5;
+    --tile-bot: #1a3a8a;
+    --tile-border: #173175;
+    --tile-highlight: rgba(255, 255, 255, 0.32);
+    --ghost-fill: rgba(39, 83, 181, 0.26);
+    --ghost-border: rgba(39, 83, 181, 0.65);
+    --clear-glow: rgba(245, 158, 11, 0.35);
+    --near1-ring: rgba(217, 119, 6, 0.75);
+    --near1-glow: rgba(245, 158, 11, 0.38);
+    --near2-glow: rgba(245, 158, 11, 0.22);
+    --near2-ring: rgba(217, 119, 6, 0.42);
+    --btn-bg: #ffffff;
+    --btn-border: #dce3ec;
+    --btn-hover: #f1f5f9;
+    --shadow-board: 0 12px 30px -8px rgba(30, 41, 59, 0.14), 0 4px 10px -4px rgba(30, 41, 59, 0.08);
+    --board: max(240px, min(440px, calc(100vw - 24px), calc(100vh - 392px)));
+  }
+  @supports (height: 100dvh) {
+    :root { --board: max(240px, min(440px, calc(100vw - 24px), calc(100dvh - 392px))); }
+  }
+  html.dark {
+    --bg-app: #0f172a;
+    --bg-surface: #1e293b;
+    --bg-cell-light: #1e293b;
+    --bg-cell-shaded: #172033;
+    --border-grid-thin: #2d3b52;
+    --border-grid-thick: #52688a;
+    --border-board: #647da3;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --accent: #3b82f6;
+    --accent-text: #60a5fa;
+    --amber: #fbbf24;
+    --tile-top: #4b83f2;
+    --tile-mid: #2f62cf;
+    --tile-bot: #1d439c;
+    --tile-border: #163278;
+    --tile-highlight: rgba(255, 255, 255, 0.36);
+    --ghost-fill: rgba(96, 165, 250, 0.25);
+    --ghost-border: rgba(96, 165, 250, 0.72);
+    --clear-glow: rgba(251, 191, 36, 0.28);
+    --near1-ring: rgba(251, 191, 36, 0.80);
+    --near1-glow: rgba(251, 191, 36, 0.34);
+    --near2-glow: rgba(251, 191, 36, 0.20);
+    --near2-ring: rgba(251, 191, 36, 0.45);
+    --btn-bg: #1e293b;
+    --btn-border: #334155;
+    --btn-hover: #293548;
+    --shadow-board: 0 16px 36px -8px rgba(0, 0, 0, 0.55), 0 4px 12px -4px rgba(0, 0, 0, 0.4);
+  }
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    touch-action: manipulation;
+    transition: background-color .25s ease, color .25s ease;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<style>
+  /* ---------- layout ---------- */
+  .app {
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 12px;
+  }
+  .col { width: 100%; max-width: 460px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .logo, .logo.tile { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none; }
+  .logo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 16px; height: 16px; }
+  .logo-grid span { background: rgba(255,255,255,.9); border-radius: 1.5px; }
+  .logo-grid span:nth-child(2), .logo-grid span:nth-child(3) { background: rgba(255,255,255,.5); }
+  h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1; }
+  .tagline { margin: 3px 0 0; font-size: 11px; font-weight: 500; letter-spacing: .05em; text-transform: uppercase; color: var(--text-secondary); }
+  .toolbar { display: flex; align-items: center; gap: 6px; }
+  .btn {
+    height: 40px; min-width: 40px; padding: 0 10px; border-radius: 12px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    background: var(--btn-bg); border: 1px solid var(--btn-border); color: var(--text-primary);
+    font-size: 12px; font-weight: 600; box-shadow: 0 1px 2px rgba(15,23,42,.06);
+    transition: background-color .15s ease, transform .15s ease, opacity .15s ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--btn-hover); transform: translateY(-1px); }
+  .btn:active:not(:disabled) { transform: translateY(0); }
+  .btn:disabled { opacity: .42; cursor: not-allowed; }
+  .btn:focus-visible, .tray-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn svg { width: 20px; height: 20px; flex: none; }
+  .btn.undo svg { width: 16px; height: 16px; }
+  .badge { padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 700; background: rgba(59,130,246,.15); color: var(--accent-text); }
+  .hide { display: none !important; }
+  .icon-off { color: var(--text-secondary); }
+  .icon-sun { color: #fbbf24; }
+  .brand > div:last-child { min-width: 0; }
+  h1, .tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar { flex: none; }
+  @media (max-width: 430px) { .undo-label { display: none; } h1 { font-size: 19px; } }
+  @media (max-width: 380px) { .btn { min-width: 36px; height: 36px; padding: 0 8px; } .toolbar { gap: 4px; } h1 { font-size: 17px; } .brand { gap: 6px; } .logo, .logo.tile { width: 28px; height: 28px; } }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .stat {
+    background: var(--bg-surface); border: 1px solid var(--btn-border); border-radius: 12px;
+    padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; min-width: 0;
+  }
+  .stat.mid { align-items: center; }
+  .stat.end { align-items: flex-end; }
+  .stat-label { display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+  .stat-label svg { width: 14px; height: 14px; color: #f59e0b; }
+  .stat-value { font-size: 20px; font-weight: 800; line-height: 1.15; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat.mid .stat-value { font-size: 26px; font-weight: 900; color: var(--accent-text); margin-top: 0; }
+  .stat-value.hot { color: #f97316; }
+
+  main { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; padding: 6px 0; }
+  .board-wrap { position: relative; width: var(--board); height: var(--board); }
+  .board-frame { width: 100%; height: 100%; padding: 3px; border-radius: 12px; background: var(--border-board); box-shadow: var(--shadow-board); }
+  .board-frame.shake { animation: shake .26s ease; }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+  .board-grid {
+    display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr);
+    width: 100%; height: 100%; background: var(--border-grid-thin); border-radius: 9px; overflow: hidden;
+  }
+  .cell {
+    position: relative; min-width: 0; min-height: 0; padding: 2px;
+    background: var(--bg-cell-light);
+    border-right: 1px solid var(--border-grid-thin); border-bottom: 1px solid var(--border-grid-thin);
+  }
+  .cell.shaded { background: var(--bg-cell-shaded); }
+  .cell.rt { border-right: 2px solid var(--border-grid-thick); }
+  .cell.bt { border-bottom: 2px solid var(--border-grid-thick); }
+  .cell.rn { border-right: none; }
+  .cell.bn { border-bottom: none; }
+  .cell.clear-hint::before { content: ""; position: absolute; inset: 0; background: var(--clear-glow); pointer-events: none; z-index: 1; }
+  /* "almost full": empty cells of a row/column/box that needs only 1 (strong) or 2 (soft) more cells */
+  .cell.near1::after, .cell.near2::after { content: ""; position: absolute; inset: 2px; border-radius: 4px; pointer-events: none; z-index: 0; }
+  .cell.near1::after { background: var(--near1-glow); box-shadow: inset 0 0 0 2px var(--near1-ring); animation: nearPulse 1.8s ease-in-out infinite; }
+  .cell.near2::after { background: var(--near2-glow); box-shadow: inset 0 0 0 1.5px var(--near2-ring); }
+  @keyframes nearPulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+
+  .tile {
+    position: relative; width: 100%; height: 100%; border-radius: 4px;
+    background: linear-gradient(165deg, var(--tile-top) 0%, var(--tile-mid) 58%, var(--tile-bot) 100%);
+    border: 1px solid var(--tile-border);
+    box-shadow: inset 0 1.5px 1px var(--tile-highlight), inset 0 -2px 2px rgba(0,0,0,.28), 0 1.5px 2.5px rgba(15,23,42,.22);
+    transition: transform .14s cubic-bezier(.22,1,.36,1), filter .15s ease;
+  }
+  .tile::after {
+    content: ""; position: absolute; inset: 2px; border-radius: 2.5px; pointer-events: none;
+    background: repeating-linear-gradient(-25deg, rgba(255,255,255,.04) 0 2px, transparent 2px 5px);
+  }
+  .tile.will-clear {
+    background: linear-gradient(165deg, #fcd34d 0%, #f59e0b 60%, #d97706 100%);
+    border-color: #b45309; box-shadow: inset 0 1.5px 1px rgba(255,255,255,.55), 0 0 10px var(--clear-glow);
+    transform: scale(.95);
+  }
+  .ghost {
+    position: relative; width: 100%; height: 100%; border-radius: 4px; z-index: 2; pointer-events: none;
+    background: var(--ghost-fill); border: 1.5px dashed var(--ghost-border);
+    animation: ghostPulse 1.2s infinite ease-in-out;
+  }
+  .ghost.clearing { background: rgba(245,158,11,.4); border-color: #d97706; }
+  @keyframes ghostPulse { 0%,100% { opacity: .85; transform: scale(.96); } 50% { opacity: 1; transform: scale(1); } }
+  @keyframes placePop { 0% { transform: scale(.65); } 65% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  .tile.animate-place { animation: placePop .2s cubic-bezier(.22,1,.36,1) forwards; }
+  @keyframes clearBurst {
+    0% { transform: scale(1.05); filter: brightness(1.5); opacity: 1; }
+    45% { transform: scale(1.15); filter: brightness(1.8); opacity: .9; }
+    100% { transform: scale(.15) rotate(12deg); opacity: 0; }
+  }
+  .tile.animate-clear { animation: clearBurst .32s cubic-bezier(.4,0,.2,1) forwards; position: relative; z-index: 10; }
+
+  #fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 30; }
+  #callouts { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+  .callout {
+    position: absolute; display: flex; flex-direction: column; align-items: center;
+    font-weight: 800; letter-spacing: -.02em; white-space: nowrap; text-shadow: 0 2px 8px rgba(0,0,0,.25);
+    animation: floatUp 1.15s cubic-bezier(.16,1,.3,1) forwards;
+  }
+  .callout .combo { font-size: 18px; color: #fbbf24; }
+  .callout .streak { font-size: 13px; color: #fb923c; text-transform: uppercase; letter-spacing: .03em; }
+  .callout .pts { font-size: 24px; color: #60a5fa; }
+  .callout .pts.plain { font-size: 15px; color: var(--text-secondary); }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, 6px) scale(.8); }
+    18% { opacity: 1; transform: translate(-50%, -6px) scale(1.06); }
+    80% { opacity: 1; transform: translate(-50%, -34px) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -48px) scale(.95); }
+  }
+
+  .foot { display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
+  .tray { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; height: 108px; }
+  @media (min-width: 480px) and (min-height: 760px) { .tray { height: 124px; } }
+  .tray-slot {
+    display: flex; align-items: center; justify-content: center; padding: 8px; min-width: 0;
+    background: var(--bg-surface); border: 1.5px solid var(--btn-border); border-radius: 12px;
+    touch-action: none; cursor: grab;
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease, opacity .2s ease;
+  }
+  .tray-slot:active { cursor: grabbing; }
+  .tray-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.22); transform: translateY(-3px); }
+  .tray-slot.unplayable { opacity: .42; filter: grayscale(.45); }
+  .tray-slot.dragging-source { opacity: .2; transform: scale(.92); }
+  .mini { display: grid; gap: 2.5px; pointer-events: none; }
+  .mini .tile { border-radius: 3px; }
+  .hint { margin: 0; text-align: center; font-size: 12px; font-weight: 500; letter-spacing: -.01em; color: var(--text-secondary); }
+
+  #drag-proxy { position: fixed; top: 0; left: 0; z-index: 9999; display: none; pointer-events: none; will-change: transform; filter: drop-shadow(0 14px 20px rgba(15,23,42,.32)); }
+  #drag-proxy .pc { padding: 2px; }
+
+  /* ---------- action bar, hint, AI ---------- */
+  .actionbar, .marathonbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .marathonbar { grid-template-columns: repeat(3, 1fr); position: relative; }
+  .actionbar .btn, .marathonbar .btn { width: 100%; height: 44px; font-size: 13px; padding: 0 6px; gap: 5px; }
+  .mprog { position: absolute; left: 0; right: 0; bottom: -6px; height: 3px; border-radius: 3px; background: var(--btn-border); overflow: hidden; }
+  .mprog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8b5cf6, #6d28d9); transition: width .25s ease; }
+  .btn.auto { background: linear-gradient(165deg, #10b981, #047857); border-color: #065f46; color: #fff; }
+  .btn.auto:hover:not(:disabled) { background: linear-gradient(165deg, #34d399, #059669); }
+  .coach { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); display: flex; justify-content: center; pointer-events: none; z-index: 3; }
+  .coach .chips, .coach .grade { display: flex; gap: 6px; align-items: center; pointer-events: auto; }
+  .chip { font: inherit; font-size: 11.5px; font-weight: 700; line-height: 1; padding: 6px 10px; border-radius: 99px; border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+  .chip.good { color: #047857; border-color: rgba(16,185,129,.5); background: rgba(16,185,129,.12); }
+  .chip.mid { color: #b45309; border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.14); }
+  .chip.bad { color: #b91c1c; border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.11); }
+  html.dark .chip.good { color: #34d399; } html.dark .chip.mid { color: #fbbf24; } html.dark .chip.bad { color: #f87171; }
+  .chip.act { background: #b91c1c; border-color: #991b1b; color: #fff; }
+  html.dark .chip.act { color: #fff; }
+  #btn-coach .emoji { font-size: 17px; }
+  #btn-coach[data-mode="1"] { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,.25); }
+  #btn-coach[data-mode="2"] { border-color: #10b981; box-shadow: 0 0 0 2px rgba(16,185,129,.28); }
+  .mstats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 4px; }
+  .mstats .result { padding: 10px; }
+  .mstats .result .v { font-size: 22px; }
+  .mclaude { margin-top: 12px !important; padding: 10px 12px; border-radius: 12px; font-size: 13px !important; line-height: 1.4; color: var(--text-primary) !important; background: rgba(139,92,246,.12); border: 1px solid rgba(139,92,246,.35); text-align: left; }
+  .actionbar .btn svg { width: 16px; height: 16px; }
+  .btn .emoji { font-size: 15px; line-height: 1; }
+  .actionbar .btn span { white-space: nowrap; }
+  .btn.ai { background: linear-gradient(165deg, #8b5cf6, #6d28d9); border-color: #5b21b6; color: #fff; }
+  .btn.ai:hover:not(:disabled) { background: linear-gradient(165deg, #9b6dfb, #7c3aed); }
+  .btn.ai.stop { background: linear-gradient(165deg, #ef4444, #b91c1c); border-color: #991b1b; }
+  .tray-slot.hinted { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.28); animation: hintPulse 1s ease-in-out infinite; }
+  @keyframes hintPulse { 50% { box-shadow: 0 0 0 6px rgba(16,185,129,.12); } }
+  .ghost.tip { background: rgba(16,185,129,.3); border-color: #059669; }
+  .ghost.ai { background: rgba(139,92,246,.3); border-color: #7c3aed; }
+  .hint.status { min-height: 16px; }
+  .hint.status.live { color: var(--text-primary); font-weight: 600; }
+  .choice { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+  .choice .btn, .choice .primary { width: 100%; height: auto; padding: 12px 16px; font-size: 14px; border-radius: 12px; flex-direction: column; gap: 2px; }
+  .choice small { display: block; font-weight: 500; font-size: 11px; color: var(--text-secondary); }
+  .choice .primary small { color: rgba(255,255,255,.8); }
+
+  /* ---------- modals ---------- */
+  .modal { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(2,6,23,.62); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  .modal.open { display: flex; }
+  .card { width: 100%; max-width: 384px; border-radius: 16px; padding: 24px; text-align: center; background: var(--bg-surface); border: 1px solid var(--btn-border); box-shadow: 0 25px 50px -12px rgba(0,0,0,.4); }
+  .card.small { max-width: 320px; padding: 20px; }
+  .card .ico { width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 16px; display: grid; place-items: center; background: rgba(59,130,246,.15); color: var(--accent-text); }
+  .card .ico svg { width: 32px; height: 32px; }
+  .card h2 { margin: 0; font-size: 24px; font-weight: 900; letter-spacing: -.02em; }
+  .card h3 { margin: 0; font-size: 18px; font-weight: 800; }
+  .card p { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
+  .results { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 20px 0; }
+  .result { padding: 12px; border-radius: 12px; border: 1px solid var(--btn-border); background: var(--bg-app); }
+  .result .l { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+  .result .v { margin-top: 2px; font-size: 24px; font-weight: 900; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+  .result .v.gold { color: #f59e0b; }
+  .record { margin-bottom: 16px; padding: 6px 12px; border-radius: 99px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: rgba(245,158,11,.15); color: #d97706; }
+  html.dark .record { color: #fbbf24; }
+  .actions { display: flex; gap: 10px; margin-top: 20px; }
+  .results + .record + .actions, .record + .actions { margin-top: 0; }
+  .actions .btn, .actions .primary { flex: 1; height: auto; padding: 12px 16px; font-size: 14px; border-radius: 12px; }
+  .primary { border: 0; font-weight: 700; color: #fff; background: #2563eb; box-shadow: 0 10px 15px -3px rgba(37,99,235,.25); transition: background-color .15s, transform .1s; }
+  .primary:hover { background: #1d4ed8; }
+  .primary:active { transform: scale(.98); }
+</style>
+
+<div class="app">
+  <header class="col">
+    <div class="top">
+      <div class="brand">
+        <div class="logo tile"><div class="logo-grid"><span></span><span></span><span></span><span></span></div></div>
+        <div>
+          <h1>Blockudoku</h1>
+          <p class="tagline">9×9 Block Puzzle</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-coach" class="btn" title="Coach: Off" aria-label="Coach mode" data-mode="0"><span class="emoji">🎓</span></button>
+        <button id="btn-sound" class="btn" title="Toggle sound" aria-label="Toggle sound">
+          <svg id="icon-sound-on" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" /></svg>
+          <svg id="icon-sound-off" class="icon-off hide" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" /></svg>
+        </button>
+        <button id="btn-theme" class="btn" title="Toggle dark mode" aria-label="Toggle dark mode">
+          <svg id="icon-moon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
+          <svg id="icon-sun" class="icon-sun hide" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+        </button>
+        <button id="btn-new" class="btn" title="New game" aria-label="New game">
+          <svg fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+        </button>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">
+          <svg fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" /></svg>
+          <span>Best</span>
+        </div>
+        <div id="best" class="stat-value">0</div>
+      </div>
+      <div class="stat mid">
+        <span class="stat-label">Score</span>
+        <div id="score" class="stat-value">0</div>
+      </div>
+      <div class="stat end">
+        <div class="stat-label"><span>Streak</span><span>🔥</span></div>
+        <div id="streak" class="stat-value">0×</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="col">
+    <div id="board-wrap" class="board-wrap">
+      <div id="coach" class="coach hide"><div id="coach-chips" class="chips"></div><div id="coach-grade" class="grade hide"></div></div>
+      <div id="board-frame" class="board-frame">
+        <div id="board" class="board-grid" role="grid" aria-label="Blockudoku 9 by 9 board"></div>
+      </div>
+      <canvas id="fx-canvas"></canvas>
+      <div id="callouts"></div>
+    </div>
+  </main>
+
+  <footer class="col foot">
+    <div class="actionbar">
+      <button id="btn-undo" class="btn undo" title="Undo last move or Claude round (Ctrl/Cmd+Z)" aria-label="Undo" disabled>
+        <svg fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" /></svg>
+        <span>Undo</span><span id="undo-badge" class="badge">0</span>
+      </button>
+      <button id="btn-hint" class="btn" title="Show a good move" aria-label="Hint"><span class="emoji">💡</span><span>Hint</span></button>
+      <button id="btn-claude" class="btn ai" title="Let Claude play" aria-label="Let Claude play" disabled><span id="claude-emoji" class="emoji">🤖</span><span id="claude-label">Claude</span></button>
+      <button id="btn-auto" class="btn auto" title="Auto-play 150 moves, watch the engine play" aria-label="Auto-play 150 moves"><span class="emoji">▶</span><span>Auto</span></button>
+    </div>
+    <div id="marathonbar" class="marathonbar hide">
+      <button id="m-pause" class="btn" aria-label="Pause"><span id="m-pause-emoji" class="emoji">⏸</span><span id="m-pause-label">Pause</span></button>
+      <button id="m-speed" class="btn" aria-label="Change speed"><span class="emoji">⏩</span><span id="m-speed-label">Normal</span></button>
+      <button id="m-stop" class="btn ai stop" aria-label="Stop"><span class="emoji">⏹</span><span>Stop</span></button>
+      <div class="mprog"><i id="m-prog"></i></div>
+    </div>
+    <div id="tray" class="tray">
+      <div class="tray-slot" data-slot="0" role="button" tabindex="0" aria-label="Piece 1"></div>
+      <div class="tray-slot" data-slot="1" role="button" tabindex="0" aria-label="Piece 2"></div>
+      <div class="tray-slot" data-slot="2" role="button" tabindex="0" aria-label="Piece 3"></div>
+    </div>
+    <p id="status" class="hint status" data-default="Drag blocks onto the grid, or tap a piece then tap the board">Drag blocks onto the grid, or tap a piece then tap the board</p>
+  </footer>
+</div>
+
+<div id="drag-proxy"></div>
+
+<div id="gameover" class="modal" role="dialog" aria-modal="true" aria-labelledby="go-title">
+  <div class="card">
+    <div class="ico"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
+    <h2 id="go-title">No Moves Left!</h2>
+    <p>None of the remaining shapes can fit on the board.</p>
+    <div class="results">
+      <div class="result"><div class="l">Final Score</div><div id="go-score" class="v">0</div></div>
+      <div class="result"><div class="l">Best Score</div><div id="go-best" class="v gold">0</div></div>
+    </div>
+    <div id="go-record" class="record hide">🏆 New Personal Best!</div>
+    <div class="actions">
+      <button id="go-undo" class="btn hide">Undo Last Move</button>
+      <button id="go-again" class="primary">Play Again</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirm" class="modal" role="dialog" aria-modal="true" aria-labelledby="cf-title">
+  <div class="card small">
+    <h3 id="cf-title">Start a New Game?</h3>
+    <p>Your current board progress will be reset.</p>
+    <div class="actions">
+      <button id="cf-cancel" class="btn">Cancel</button>
+      <button id="cf-ok" class="primary">Restart</button>
+    </div>
+  </div>
+</div>
+
+<div id="mdone" class="modal" role="dialog" aria-modal="true" aria-labelledby="md-title">
+  <div class="card">
+    <div class="ico" style="font-size:28px">🏁</div>
+    <h2 id="md-title">150 moves done</h2>
+    <p id="md-sub"></p>
+    <div class="mstats">
+      <div class="result"><div class="l">Gained</div><div id="md-gain" class="v gold">0</div></div>
+      <div class="result"><div class="l">Score</div><div id="md-score" class="v">0</div></div>
+      <div class="result"><div class="l">Clears</div><div id="md-clears" class="v">0</div></div>
+      <div class="result"><div class="l">Best streak</div><div id="md-streak" class="v">0</div></div>
+    </div>
+    <p id="md-claude" class="mclaude hide"></p>
+    <div class="actions">
+      <button id="md-close" class="btn">Close</button>
+      <button id="md-more" class="primary">▶ 150 more</button>
+    </div>
+  </div>
+</div>
+
+<div id="chooser" class="modal" role="dialog" aria-modal="true" aria-labelledby="ch-title">
+  <div class="card small">
+    <h3 id="ch-title">Let Claude play</h3>
+    <p>Claude picks the placements. You can stop at any time.</p>
+    <div class="choice">
+      <button id="ch-round" class="primary"><span>Play the next round</span><small id="ch-round-sub">all 3 pieces</small></button>
+      <button id="ch-move" class="btn"><span>Play one move</span><small>just the next piece</small></button>
+      <button id="ch-cancel" class="btn">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   0. SAFE STORAGE (localStorage can be missing or throw in sandboxed frames)
+   ===================================================================== */
+const store = {
+  get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+};
+const KEY_SAVE = 'blockudoku3_save', KEY_BEST = 'blockudoku3_best', KEY_DARK = 'blockudoku3_dark', KEY_MUTE = 'blockudoku3_muted', KEY_COACH = 'blockudoku3_coach';
+
+/* =====================================================================
+   1. SHAPES
+   ===================================================================== */
+const SHAPES = [
+  { id: 'dot', w: 4, cells: [[0,0]] },
+  { id: 'h2', w: 5, cells: [[0,0],[0,1]] },
+  { id: 'v2', w: 5, cells: [[0,0],[1,0]] },
+  { id: 'h3', w: 5, cells: [[0,0],[0,1],[0,2]] },
+  { id: 'v3', w: 5, cells: [[0,0],[1,0],[2,0]] },
+  { id: 'c3_tl', w: 4, cells: [[0,0],[0,1],[1,0]] },
+  { id: 'c3_tr', w: 4, cells: [[0,0],[0,1],[1,1]] },
+  { id: 'c3_bl', w: 4, cells: [[0,0],[1,0],[1,1]] },
+  { id: 'c3_br', w: 4, cells: [[0,1],[1,0],[1,1]] },
+  { id: 'd2_a', w: 3, cells: [[0,0],[1,1]] },
+  { id: 'd2_b', w: 3, cells: [[0,1],[1,0]] },
+  { id: 'd3_a', w: 2, cells: [[0,0],[1,1],[2,2]] },
+  { id: 'd3_b', w: 2, cells: [[0,2],[1,1],[2,0]] },
+  { id: 'h4', w: 4, cells: [[0,0],[0,1],[0,2],[0,3]] },
+  { id: 'v4', w: 4, cells: [[0,0],[1,0],[2,0],[3,0]] },
+  { id: 'sq2', w: 5, cells: [[0,0],[0,1],[1,0],[1,1]] },
+  { id: 't_up', w: 3, cells: [[0,1],[1,0],[1,1],[1,2]] },
+  { id: 't_down', w: 3, cells: [[0,0],[0,1],[0,2],[1,1]] },
+  { id: 't_left', w: 3, cells: [[0,1],[1,0],[1,1],[2,1]] },
+  { id: 't_right', w: 3, cells: [[0,0],[1,0],[1,1],[2,0]] },
+  { id: 'l_1', w: 3, cells: [[0,0],[1,0],[2,0],[2,1]] },
+  { id: 'l_2', w: 3, cells: [[0,1],[1,1],[2,0],[2,1]] },
+  { id: 'l_3', w: 3, cells: [[0,0],[0,1],[1,0],[2,0]] },
+  { id: 'l_4', w: 3, cells: [[0,0],[0,1],[1,1],[2,1]] },
+  { id: 'l_5', w: 3, cells: [[0,0],[0,1],[0,2],[1,0]] },
+  { id: 'l_6', w: 3, cells: [[0,0],[0,1],[0,2],[1,2]] },
+  { id: 'l_7', w: 3, cells: [[0,0],[1,0],[1,1],[1,2]] },
+  { id: 'l_8', w: 3, cells: [[0,2],[1,0],[1,1],[1,2]] },
+  { id: 's_h', w: 3, cells: [[0,1],[0,2],[1,0],[1,1]] },
+  { id: 'z_h', w: 3, cells: [[0,0],[0,1],[1,1],[1,2]] },
+  { id: 's_v', w: 3, cells: [[0,0],[1,0],[1,1],[2,1]] },
+  { id: 'z_v', w: 3, cells: [[0,1],[1,0],[1,1],[2,0]] },
+  { id: 'h5', w: 2, cells: [[0,0],[0,1],[0,2],[0,3],[0,4]] },
+  { id: 'v5', w: 2, cells: [[0,0],[1,0],[2,0],[3,0],[4,0]] },
+  { id: 'big_c_tl', w: 2, cells: [[0,0],[0,1],[0,2],[1,0],[2,0]] },
+  { id: 'big_c_tr', w: 2, cells: [[0,0],[0,1],[0,2],[1,2],[2,2]] },
+  { id: 'big_c_bl', w: 2, cells: [[0,0],[1,0],[2,0],[2,1],[2,2]] },
+  { id: 'big_c_br', w: 2, cells: [[0,2],[1,2],[2,0],[2,1],[2,2]] },
+  { id: 'plus', w: 2, cells: [[0,1],[1,0],[1,1],[1,2],[2,1]] },
+  { id: 'u_up', w: 2, cells: [[0,0],[0,2],[1,0],[1,1],[1,2]] },
+  { id: 'u_down', w: 2, cells: [[0,0],[0,1],[0,2],[1,0],[1,2]] }
+];
+const SHAPE_BY_ID = new Map(SHAPES.map((s) => [s.id, s]));
+const TOTAL_W = SHAPES.reduce((a, s) => a + s.w, 0);
+
+function cloneShape(s) {
+  let rows = 0, cols = 0;
+  for (const [r, c] of s.cells) { if (r + 1 > rows) rows = r + 1; if (c + 1 > cols) cols = c + 1; }
+  return { id: s.id, cells: s.cells.map((p) => p.slice()), rows, cols };
+}
+function randomShape() {
+  let r = Math.random() * TOTAL_W;
+  for (const s of SHAPES) { r -= s.w; if (r <= 0) return cloneShape(s); }
+  return cloneShape(SHAPES[0]);
+}
+function shapeFromId(id) { const s = SHAPE_BY_ID.get(id); return s ? cloneShape(s) : null; }
+
+/* =====================================================================
+   2. SOUND
+   ===================================================================== */
+const sfx = {
+  ctx: null,
+  muted: store.get(KEY_MUTE) === 'true',
+  ready() {
+    try {
+      if (!this.ctx) {
+        const A = window.AudioContext || window.webkitAudioContext;
+        if (A) this.ctx = new A();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      return !!this.ctx;
+    } catch (e) { return false; }
+  },
+  toggle() { this.muted = !this.muted; store.set(KEY_MUTE, String(this.muted)); return this.muted; },
+  tone(type, f0, f1, t0, dur, vol, ramp) {
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur * 0.9);
+    if (ramp) { g.gain.setValueAtTime(0.001, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.015); }
+    else g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g); g.connect(c.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+  play(fn) { if (this.muted) return; try { if (this.ready()) fn(this.ctx.currentTime); } catch (e) { /* ignore */ } },
+  pickup() { this.play((t) => this.tone('sine', 340, 520, t, 0.06, 0.08)); },
+  place() { this.play((t) => this.tone('triangle', 190, 75, t, 0.09, 0.18)); },
+  invalid() { this.play((t) => this.tone('sine', 150, 115, t, 0.095, 0.08)); },
+  clear(units, streak) {
+    this.play((t) => {
+      const base = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      const boost = Math.min(streak - 1, 5) * 28;
+      const n = Math.min(units + 1, base.length);
+      for (let i = 0; i < n; i++) this.tone('sine', base[i] + boost, 0, t + i * 0.055, 0.34, 0.14, true);
+    });
+  },
+  gameOver() {
+    this.play((t) => [392, 349.23, 329.63, 261.63].forEach((f, i) => this.tone('triangle', f, 0, t + i * 0.14, 0.28, 0.11)));
+  }
+};
+
+/* =====================================================================
+   3. DOM + GEOMETRY
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const boardEl = $('board'), wrapEl = $('board-wrap'), frameEl = $('board-frame');
+const trayEl = $('tray'), slotEls = Array.from(trayEl.querySelectorAll('.tray-slot'));
+const proxyEl = $('drag-proxy'), calloutsEl = $('callouts');
+const scoreEl = $('score'), bestEl = $('best'), streakEl = $('streak');
+const undoBtn = $('btn-undo'), undoBadge = $('undo-badge');
+const gameoverEl = $('gameover'), confirmEl = $('confirm'), chooserEl = $('chooser'), statusEl = $('status');
+const cellEls = Array.from({ length: 9 }, () => Array(9).fill(null));
+
+function gridMetrics() {
+  const g = boardEl.getBoundingClientRect(), w = wrapEl.getBoundingClientRect();
+  return { left: g.left, top: g.top, size: g.width, cell: g.width / 9, offX: g.left - w.left, offY: g.top - w.top, wrapW: w.width, wrapH: w.height };
+}
+
+/* =====================================================================
+   4. PARTICLES (sized with ResizeObserver, so it works before/after layout)
+   ===================================================================== */
+const particles = {
+  canvas: $('fx-canvas'), ctx: null, list: [], running: false, w: 0, h: 0,
+  init() {
+    this.ctx = this.canvas.getContext('2d');
+    const fit = () => {
+      const r = wrapEl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      this.w = r.width; this.h = r.height;
+      this.canvas.width = Math.max(1, Math.round(r.width * dpr));
+      this.canvas.height = Math.max(1, Math.round(r.height * dpr));
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(wrapEl);
+    window.addEventListener('resize', fit);
+    fit();
+  },
+  burst(x, y, size) {
+    if (!this.ctx) return;
+    const colors = ['#3b82f6', '#60a5fa', '#fbbf24', '#f59e0b', '#ffffff'];
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6 + (Math.random() - 0.5) * 0.5, sp = 1.4 + Math.random() * 2.8;
+      this.list.push({ x: x + size / 2, y: y + size / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.8,
+        s: 3 + Math.random() * 3.5, a: 1, d: 0.025 + Math.random() * 0.02, col: colors[(Math.random() * colors.length) | 0] });
+    }
+    if (!this.running) { this.running = true; requestAnimationFrame(() => this.loop()); }
+  },
+  loop() {
+    const c = this.ctx;
+    c.clearRect(0, 0, this.w, this.h);
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const p = this.list[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.12; p.a -= p.d; p.s *= 0.97;
+      if (p.a <= 0) { this.list.splice(i, 1); continue; }
+      c.globalAlpha = p.a; c.fillStyle = p.col; c.beginPath();
+      if (c.roundRect) c.roundRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s, 1.5); else c.rect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+    if (this.list.length) requestAnimationFrame(() => this.loop()); else { this.running = false; c.clearRect(0, 0, this.w, this.h); }
+  }
+};
+
+/* =====================================================================
+   5. STATE + RULES
+   ===================================================================== */
+const emptyBoard = () => Array.from({ length: 9 }, () => Array(9).fill(0));
+const CLEAR_MS = 320;
+
+const state = {
+  board: emptyBoard(),
+  tray: [null, null, null],
+  score: 0,
+  best: parseInt(store.get(KEY_BEST) || '0', 10) || 0,
+  streak: 0,
+  undo: [],          // stack of snapshots (newest last, max 5); a Claude round is one entry
+  selected: null,    // tray slot selected for tap-to-place
+  over: false,
+  busy: false        // true during the clear animation
+};
+let fxTimer = null, overTimer = null, scoreAnimId = 0;
+const auto = { active: false, id: 0, stop: false, ctrl: null, wake: null, sample: null, timedOut: false };
+const hint = { slot: null, timer: null };
+const MAX_UNDO = 5;
+const MOVE_MS = 1050;      // every Claude/bot move takes at least this long, so people can follow
+const PREVIEW_MS = 630;    // of which this long the target spot is shown before the piece drops
+
+function canPlace(board, shape, ar, ac) {
+  for (const [dr, dc] of shape.cells) {
+    const r = ar + dr, c = ac + dc;
+    if (r < 0 || r > 8 || c < 0 || c > 8 || board[r][c] !== 0) return false;
+  }
+  return true;
+}
+function canFit(board, shape) {
+  if (!shape) return false;
+  for (let r = 0; r <= 9 - shape.rows; r++) for (let c = 0; c <= 9 - shape.cols; c++) if (canPlace(board, shape, r, c)) return true;
+  return false;
+}
+function withShape(board, shape, ar, ac) {
+  const t = board.map((row) => row.slice());
+  for (const [dr, dc] of shape.cells) t[ar + dr][ac + dc] = 1;
+  return t;
+}
+/** Complete rows, columns and 3x3 boxes of a board. cells holds r*9+c. */
+function findClears(b) {
+  const cells = new Set();
+  let units = 0;
+  for (let r = 0; r < 9; r++) if (b[r].every((v) => v === 1)) { units++; for (let c = 0; c < 9; c++) cells.add(r * 9 + c); }
+  for (let c = 0; c < 9; c++) {
+    let full = true;
+    for (let r = 0; r < 9; r++) if (b[r][c] === 0) { full = false; break; }
+    if (full) { units++; for (let r = 0; r < 9; r++) cells.add(r * 9 + c); }
+  }
+  for (let br = 0; br < 9; br += 3) for (let bc = 0; bc < 9; bc += 3) {
+    let full = true;
+    for (let r = 0; r < 3 && full; r++) for (let c = 0; c < 3; c++) if (b[br + r][bc + c] === 0) { full = false; break; }
+    if (full) { units++; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) cells.add((br + r) * 9 + bc + c); }
+  }
+  return { cells, units };
+}
+
+/** Deals three pieces; guarantees that at least one fits (so a fresh tray never ends the game by itself). */
+function dealTray() {
+  const t = [randomShape(), randomShape(), randomShape()];
+  if (!t.some((s) => canFit(state.board, s))) {
+    // Swap one piece for a random shape that does fit (if the board has room for any shape at all).
+    const fitting = SHAPES.filter((s) => canFit(state.board, cloneShape(s)));
+    if (fitting.length) t[(Math.random() * 3) | 0] = cloneShape(fitting[(Math.random() * fitting.length) | 0]);
+  }
+  state.tray = t;
+}
+
+/** The anchor (top-left cell) to use for a shape whose top-left is at fractional grid position (fr, fc). */
+const SNAP = 0.8;
+function resolveAnchor(shape, fr, fc) {
+  const br = Math.round(fr), bc = Math.round(fc);
+  let best = null, bd = Infinity;
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    const r = br + dr, c = bc + dc;
+    if (!canPlace(state.board, shape, r, c)) continue;
+    const d = Math.hypot(r - fr, c - fc);
+    if (d < bd) { bd = d; best = { r, c }; }
+  }
+  return bd <= SNAP ? best : null;
+}
+
+/* =====================================================================
+   6. RENDERING
+   ===================================================================== */
+function buildBoard() {
+  boardEl.textContent = '';
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.setAttribute('role', 'gridcell');
+    if (((r / 3 | 0) + (c / 3 | 0)) % 2 === 1) cell.classList.add('shaded');
+    if (c === 2 || c === 5) cell.classList.add('rt');
+    if (c === 8) cell.classList.add('rn');
+    if (r === 2 || r === 5) cell.classList.add('bt');
+    if (r === 8) cell.classList.add('bn');
+    cell.addEventListener('pointerenter', () => { if (!drag.active && state.selected !== null && !state.busy && !state.over && !auto.active) hoverPreview(r, c); });
+    cell.addEventListener('click', () => { if (!drag.active && state.selected !== null) tapPlace(r, c); });
+    boardEl.appendChild(cell);
+    cellEls[r][c] = cell;
+  }
+  boardEl.addEventListener('pointerleave', () => { if (!drag.active) clearPreview(); });
+}
+
+function renderBoard(fresh) {
+  const isFresh = new Set(fresh || []);
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const cell = cellEls[r][c], tile = cell.querySelector('.tile');
+    if (state.board[r][c] === 1) {
+      if (!tile) {
+        const t = document.createElement('div');
+        t.className = 'tile' + (isFresh.has(r * 9 + c) ? ' animate-place' : '');
+        cell.appendChild(t);
+      }
+    } else if (tile) tile.remove();
+  }
+  renderNear();
+}
+
+/** Marks the empty cells of every row/column/box that is only 1 or 2 cells short (level 1 beats level 2). */
+function nearMap(b) {
+  const lvl = new Map();
+  const unit = (list) => {
+    const empty = list.filter(([r, c]) => b[r][c] === 0);
+    if (empty.length < 1 || empty.length > 2) return;
+    for (const [r, c] of empty) { const i = r * 9 + c, p = lvl.get(i); if (!p || empty.length < p) lvl.set(i, empty.length); }
+  };
+  for (let r = 0; r < 9; r++) unit(Array.from({ length: 9 }, (_, c) => [r, c]));
+  for (let c = 0; c < 9; c++) unit(Array.from({ length: 9 }, (_, r) => [r, c]));
+  for (let br = 0; br < 9; br += 3) for (let bc = 0; bc < 9; bc += 3) {
+    const l = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) l.push([br + r, bc + c]);
+    unit(l);
+  }
+  return lvl;
+}
+function renderNear() {
+  const lvl = state.over ? new Map() : nearMap(state.board);
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const el = cellEls[r][c], v = lvl.get(r * 9 + c) || 0;
+    el.classList.toggle('near1', v === 1);
+    el.classList.toggle('near2', v === 2);
+  }
+}
+
+function miniShape(shape, tilePx) {
+  const g = document.createElement('div');
+  g.className = 'mini';
+  g.style.gridTemplateColumns = `repeat(${shape.cols}, ${tilePx}px)`;
+  g.style.gridTemplateRows = `repeat(${shape.rows}, ${tilePx}px)`;
+  const occ = new Set(shape.cells.map(([r, c]) => r * 9 + c));
+  for (let r = 0; r < shape.rows; r++) for (let c = 0; c < shape.cols; c++) {
+    const d = document.createElement('div');
+    if (occ.has(r * 9 + c)) d.className = 'tile';
+    g.appendChild(d);
+  }
+  return g;
+}
+
+function renderTray() {
+  slotEls.forEach((el, i) => {
+    el.textContent = '';
+    el.classList.remove('selected', 'unplayable', 'dragging-source');
+    const shape = state.tray[i];
+    el.style.visibility = shape ? '' : 'hidden';
+    if (!shape) return;
+    if (!canFit(state.board, shape)) el.classList.add('unplayable');
+    if (state.selected === i) el.classList.add('selected');
+    const maxDim = Math.max(shape.rows, shape.cols, 3);
+    el.appendChild(miniShape(shape, Math.min(22, Math.floor(74 / maxDim))));
+  });
+}
+
+const fmt = (n) => n.toLocaleString();
+function updateHUD(animateFrom) {
+  bestEl.textContent = fmt(state.best);
+  streakEl.textContent = state.streak + '×';
+  streakEl.classList.toggle('hot', state.streak > 0);
+  if (typeof animateFrom === 'number' && animateFrom !== state.score) animateScore(animateFrom, state.score);
+  else { scoreAnimId++; scoreEl.textContent = fmt(state.score); }
+  const n = state.undo.length;
+  undoBtn.disabled = !n || state.busy || auto.active;
+  undoBadge.textContent = String(n);
+  syncActions();
+  if (typeof renderCoach === 'function' && coach) renderCoach();
+}
+function animateScore(from, to) {
+  const id = ++scoreAnimId, t0 = performance.now(), dur = 260;
+  (function tick(now) {
+    if (id !== scoreAnimId) return;               // superseded (undo, new game, next move)
+    const t = Math.min(1, (now - t0) / dur);
+    scoreEl.textContent = fmt(Math.round(from + (to - from) * t));
+    if (t < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+
+function spawnCallout(rowF, colF, points, units, streak) {
+  const m = gridMetrics();
+  const x = Math.min(m.wrapW - 60, Math.max(60, m.offX + colF * m.cell));
+  const y = Math.min(m.wrapH - 40, Math.max(40, m.offY + rowF * m.cell));
+  const box = document.createElement('div');
+  box.className = 'callout';
+  box.style.left = x + 'px'; box.style.top = y + 'px';
+  const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; box.appendChild(d); };
+  if (units >= 2) add('combo', `COMBO ×${units}!`);
+  if (streak >= 2 && units >= 1) add('streak', `STREAK ×${streak} 🔥`);
+  add('pts' + (units > 0 ? '' : ' plain'), `+${points}`);
+  calloutsEl.appendChild(box);
+  setTimeout(() => box.remove(), 1200);
+}
+
+/* ----- ghost + clear preview ----- */
+const preview = { key: '', variant: '', ghosts: [], hints: [], tiles: [] };
+function clearPreview() {
+  if (!preview.key) return;
+  preview.ghosts.forEach((g) => g.remove());
+  preview.hints.forEach((c) => c.classList.remove('clear-hint'));
+  preview.tiles.forEach((t) => t.classList.remove('will-clear'));
+  preview.key = ''; preview.variant = ''; preview.ghosts = []; preview.hints = []; preview.tiles = [];
+}
+function showPreview(shape, ar, ac, variant) {
+  const key = `${shape.id}:${ar}:${ac}:${variant || ''}`;
+  if (key === preview.key) return;
+  clearPreview();
+  preview.key = key; preview.variant = variant || '';
+  const { cells } = findClears(withShape(state.board, shape, ar, ac));
+  for (const [dr, dc] of shape.cells) {
+    const r = ar + dr, c = ac + dc, g = document.createElement('div');
+    g.className = 'ghost' + (cells.has(r * 9 + c) ? ' clearing' : '') + (variant ? ' ' + variant : '');
+    cellEls[r][c].appendChild(g);
+    preview.ghosts.push(g);
+  }
+  cells.forEach((i) => {
+    const cell = cellEls[(i / 9) | 0][i % 9];
+    cell.classList.add('clear-hint'); preview.hints.push(cell);
+    const t = cell.querySelector('.tile');
+    if (t) { t.classList.add('will-clear'); preview.tiles.push(t); }
+  });
+}
+
+/* =====================================================================
+   7. MOVES
+   ===================================================================== */
+function snapshot() {
+  return { board: state.board.map((r) => r.slice()), tray: state.tray.map((s) => (s ? s.id : null)),
+           score: state.score, streak: state.streak, best: state.best };
+}
+
+function pushUndo() {
+  state.undo.push(snapshot());
+  if (state.undo.length > MAX_UNDO) state.undo.shift();
+}
+
+function placePiece(slot, ar, ac, opts) {
+  if (state.busy || state.over) return false;
+  const shape = state.tray[slot];
+  if (!shape || !canPlace(state.board, shape, ar, ac)) return false;
+
+  clearPreview();
+  clearHint();
+  if (!auto.active) resetStatus();
+  hideGrade();
+  const coachPre = coach.mode && !auto.active ? { board: state.board.map((r) => r.slice()), tray: state.tray.slice(), slot, ar, ac } : null;
+  const coachToken = coach.token;
+  if (!opts || opts.snapshot !== false) pushUndo();   // a Claude round passes snapshot:false after its first move
+
+  for (const [dr, dc] of shape.cells) state.board[ar + dr][ac + dc] = 1;
+  state.tray[slot] = null;
+  state.selected = null;
+  renderBoard(shape.cells.map(([dr, dc]) => (ar + dr) * 9 + ac + dc));
+
+  const { cells, units } = findClears(state.board);
+  const prevScore = state.score;
+  let gained = shape.cells.length;
+  if (units > 0) {
+    state.streak += 1;
+    gained += 18 * units * units + (state.streak > 1 ? (state.streak - 1) * 10 : 0);
+    sfx.clear(units, state.streak);
+  } else {
+    state.streak = 0;
+    sfx.place();
+  }
+  state.score += gained;
+  if (state.score > state.best) { state.best = state.score; store.set(KEY_BEST, String(state.best)); }
+  spawnCallout(ar + shape.rows / 2, ac + shape.cols / 2, gained, units, state.streak);
+
+  if (units > 0) {
+    // Game state is updated at once (and saved); only the visuals lag behind by CLEAR_MS.
+    state.busy = true;
+    const m = gridMetrics();
+    cells.forEach((i) => {
+      const r = (i / 9) | 0, c = i % 9, t = cellEls[r][c].querySelector('.tile');
+      if (t) t.classList.add('animate-clear');
+      particles.burst(m.offX + c * m.cell, m.offY + r * m.cell, m.cell);
+      state.board[r][c] = 0;
+    });
+  }
+  if (state.tray.every((s) => !s)) dealTray();
+
+  renderTray();
+  updateHUD(prevScore);
+  save();
+
+  if (units > 0) {
+    fxTimer = setTimeout(() => { fxTimer = null; state.busy = false; renderBoard(); updateHUD(); checkGameOver(); }, CLEAR_MS);
+  } else {
+    checkGameOver();
+  }
+  if (coachPre) setTimeout(() => coachGrade(coachPre, coachToken), 40);
+  return true;
+}
+
+function checkGameOver() {
+  if (state.over) return;
+  const rem = state.tray.filter(Boolean);
+  if (!rem.length || rem.some((s) => canFit(state.board, s))) return;
+  state.over = true;
+  renderNear();
+  save();
+  sfx.gameOver();
+  overTimer = setTimeout(showGameOver, 420);
+}
+
+function performUndo() {
+  if (!state.undo.length || state.busy || auto.active) return;
+  clearHint(); resetStatus(); hideGrade();
+  const s = state.undo.pop();
+  state.board = s.board.map((r) => r.slice());
+  state.tray = s.tray.map(shapeFromId);
+  state.score = s.score;
+  state.streak = s.streak;
+  state.best = s.best;                              // an undone move must not leave its record behind
+  store.set(KEY_BEST, String(state.best));
+  state.selected = null; state.over = false;
+  clearTimeout(overTimer);
+  hideModal(gameoverEl);
+  clearPreview(); renderBoard(); renderTray(); updateHUD(); save();
+  sfx.pickup();
+}
+
+function newGame() {
+  clearTimeout(fxTimer); fxTimer = null;
+  clearTimeout(overTimer);
+  cancelDrag(); haltAuto(); clearHint(); resetStatus(); hideGrade();
+  state.board = emptyBoard();
+  state.score = 0; state.streak = 0; state.undo = []; state.selected = null; state.over = false; state.busy = false;
+  dealTray();
+  hideModal(gameoverEl); hideModal(confirmEl);
+  calloutsEl.textContent = '';
+  clearPreview(); renderBoard(); renderTray(); updateHUD(); save();
+  sfx.pickup();
+}
+
+/* =====================================================================
+   7b. OFFLINE BOT, HINT, CLAUDE PLAYS
+   ===================================================================== */
+const SHAPE_OBJS = SHAPES.map(cloneShape);
+const SHAPE_W = SHAPES.map((x) => x.w);
+const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+const COACH = { great: 3, ok: 12, tight: 4, space: 0.06 };   // grading thresholds, calibrated by simulation
+
+/** Free, instant planner: beam search over piece order and placements. Powers Hint, the fallback and Claude's shortlist. */
+const bot = {
+  W: { iso: 8, tight: 2, filled: 0.5, mob: 40, skip: 1000 },
+
+  simulate(board, shape, ar, ac) {
+    const b = withShape(board, shape, ar, ac);
+    const { cells, units } = findClears(b);
+    cells.forEach((i) => { b[(i / 9) | 0][i % 9] = 0; });
+    return { board: b, units, gained: shape.cells.length + 18 * units * units };
+  },
+
+  /** filled cells, isolated empty cells (4 blocked sides) and tight empty cells (3 blocked sides; walls count as blocked) */
+  stats(b) {
+    let filled = 0, iso = 0, tight = 0;
+    for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+      if (b[r][c] === 1) { filled++; continue; }
+      let f = 0;
+      for (const [dr, dc] of NB4) {
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr > 8 || cc < 0 || cc > 8 || b[rr][cc] === 1) f++;
+      }
+      if (f === 4) iso++; else if (f === 3) tight++;
+    }
+    return { filled, iso, tight };
+  },
+
+  cheap(b) {
+    const t = this.stats(b);
+    return -this.W.iso * t.iso - this.W.tight * t.tight - this.W.filled * t.filled;
+  },
+
+  /** 0..1: how many of the shapes (weighted by how often they are dealt) still have room, up to 4 spots each */
+  mobility(b) {
+    let sum = 0, tot = 0;
+    for (let k = 0; k < SHAPE_OBJS.length; k++) {
+      const sh = SHAPE_OBJS[k];
+      let n = 0;
+      for (let r = 0; r <= 9 - sh.rows && n < 4; r++) for (let c = 0; c <= 9 - sh.cols && n < 4; c++) if (canPlace(b, sh, r, c)) n++;
+      sum += SHAPE_W[k] * n / 4; tot += SHAPE_W[k];
+    }
+    return sum / tot;
+  },
+
+  placements(board, shape) {
+    const out = [];
+    for (let r = 0; r <= 9 - shape.rows; r++) for (let c = 0; c <= 9 - shape.cols; c++) if (canPlace(board, shape, r, c)) out.push([r, c]);
+    return out;
+  },
+
+  /** best n placements of one piece on the given board, ranked by points + board quality */
+  candidates(board, shape, n) {
+    const list = this.placements(board, shape).map(([r, c]) => {
+      const sim = this.simulate(board, shape, r, c);
+      return { r, c, units: sim.units, gained: sim.gained, iso: this.stats(sim.board).iso, score: sim.gained + this.cheap(sim.board) };
+    });
+    list.sort((a, b) => b.score - a.score);
+    return list.slice(0, n);
+  },
+
+  /** Plans the given tray (null slots are skipped). Returns { moves: [{slot,row,col,units,gained}], value } or null. */
+  planRound(board, tray, beam, force) {
+    beam = beam || 8;                       // force = { shape, row, col }: the first move is fixed (used for grading)
+    const items = [];
+    tray.forEach((shape, slot) => { if (shape) items.push({ slot, shape }); });
+    if (!items.length) return null;
+
+    const orders = [];
+    const seen = new Set();
+    const permute = (rest, acc) => {
+      if (!rest.length) {
+        const key = acc.map((x) => x.shape.id).join('|');
+        if (!seen.has(key)) { seen.add(key); orders.push(acc); }
+        return;
+      }
+      rest.forEach((x, i) => permute(rest.slice(0, i).concat(rest.slice(i + 1)), acc.concat(x)));
+    };
+    permute(items, []);
+
+    const W = this.W;
+    let best = null;
+    for (const order of orders) {
+      if (force && order[0].shape.id !== force.shape.id) continue;
+      let states = [{ board, moves: [], gained: 0, skipped: 0, key: 0 }];
+      for (let oi = 0; oi < order.length; oi++) {
+        const it = order[oi];
+        const next = [];
+        for (const st of states) {
+          const spots = force && oi === 0 ? [[force.row, force.col]] : this.placements(st.board, it.shape);
+          if (!spots.length) {
+            next.push({ board: st.board, moves: st.moves, gained: st.gained, skipped: st.skipped + 1, key: st.key - W.skip });
+            continue;
+          }
+          for (const [r, c] of spots) {
+            const sim = this.simulate(st.board, it.shape, r, c);
+            const gained = st.gained + sim.gained;
+            next.push({
+              board: sim.board, gained, skipped: st.skipped,
+              moves: st.moves.concat({ slot: it.slot, row: r, col: c, units: sim.units, gained: sim.gained }),
+              key: gained + this.cheap(sim.board) - W.skip * st.skipped
+            });
+          }
+        }
+        next.sort((a, b) => b.key - a.key);
+        states = next.slice(0, beam);
+      }
+      for (const st of states) {
+        const value = st.gained + this.cheap(st.board) + W.mob * this.mobility(st.board) - W.skip * st.skipped;
+        if (!best || value > best.value) best = { moves: st.moves, value };
+      }
+    }
+    return best;
+  },
+
+  /** How good is placing `shape` at (r,c)? chips = short plain-language reasons, from the same features the engine scores. */
+  explain(board, shape, r, c) {
+    const before = this.stats(board), sim = this.simulate(board, shape, r, c), after = this.stats(sim.board);
+    const dIso = after.iso - before.iso, dTight = after.tight - before.tight;
+    const dMob = this.mobility(sim.board) - this.mobility(board);
+    const chips = [];
+    if (sim.units > 0) chips.push({ good: true, kind: 'clear', text: `Clears ${sim.units} group${sim.units > 1 ? 's' : ''} (+${sim.gained})` });
+    if (dIso > 0) chips.push({ good: false, kind: 'hole', text: dIso === 1 ? 'Creates a hole' : `Creates ${dIso} holes` });
+    else if (dTight >= COACH.tight) chips.push({ good: false, kind: 'pocket', text: 'Adds narrow pockets' });
+    else chips.push({ good: true, kind: 'noholes', text: 'No new holes' });
+    if (sim.units === 0 && dMob <= -COACH.space) chips.push({ good: false, kind: 'space', text: 'Uses up space' });
+    else chips.push({ good: true, kind: 'space', text: sim.units > 0 && dMob > 0 ? 'Opens space' : 'Keeps space' });
+    return { chips, units: sim.units, gained: sim.gained, dIso, dTight, dMob };
+  },
+
+  /** Regret of a placement = best achievable round value minus the best round that starts with this move. */
+  grade(board, tray, slot, r, c) {
+    const best = this.planRound(board, tray);
+    const mine = this.planRound(board, tray, undefined, { shape: tray[slot], row: r, col: c });
+    if (!best || !mine) return null;
+    const regret = Math.max(0, best.value - mine.value);
+    const level = regret <= COACH.great ? 'great' : regret <= COACH.ok ? 'ok' : 'costly';
+    return { regret, level, best, mine };
+  }
+};
+
+/* ----- status line under the tray ----- */
+let statusTimer = null;
+function setStatus(text, live, ttl) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle('live', !!live);
+  clearTimeout(statusTimer);
+  if (ttl) statusTimer = setTimeout(resetStatus, ttl);
+}
+function resetStatus() {
+  clearTimeout(statusTimer);
+  statusEl.textContent = statusEl.dataset.default;
+  statusEl.classList.remove('live');
+}
+
+/* ----- hint (free, offline) ----- */
+function clearHint() {
+  clearTimeout(hint.timer);
+  if (hint.slot === null) return;
+  slotEls[hint.slot].classList.remove('hinted');
+  hint.slot = null;
+  if (preview.variant === 'tip') clearPreview();
+  resetStatus();
+}
+function showHint() {
+  if (auto.active || state.busy || state.over) return;
+  clearHint(); clearPreview();
+  state.selected = null; renderTray();
+  const plan = bot.planRound(state.board, state.tray);
+  if (!plan || !plan.moves.length) return;
+  const m = plan.moves[0], shape = state.tray[m.slot];
+  hint.slot = m.slot;
+  slotEls[m.slot].classList.add('hinted');
+  showPreview(shape, m.row, m.col, 'tip');
+  setStatus('Hint: ' + bot.explain(state.board, shape, m.row, m.col).chips.map((c) => c.text).join(' · '), true);
+  hint.timer = setTimeout(clearHint, 7000);
+}
+
+/* ----- Coach: board health chips + move grades (all offline) ----- */
+const COACH_NAMES = ['Off', 'Tips', 'Full'];
+const COACH_INFO = ['No coaching.', 'Health chips, plus a warning after costly moves.', 'Health chips, plus a grade after every move.'];
+const coach = { mode: 0, token: 0, timer: null };
+const CHIP_HELP = {
+  holes: 'Holes: single empty cells that no piece can fill. They block their lines for good, so avoid creating them.',
+  room: 'Room: how much free space is left for the shapes that usually come. Low room means big pieces stop fitting.',
+  risk: 'Risk: how few spots your tightest piece has. High means you may get stuck soon.'
+};
+function healthStats() {
+  const holes = bot.stats(state.board).iso;
+  const room = Math.round(100 * bot.mobility(state.board));
+  let minSpots = Infinity;
+  state.tray.forEach((sh) => {
+    if (!sh) return;
+    let n = 0;
+    for (let r = 0; r <= 9 - sh.rows && n < 6; r++) for (let c = 0; c <= 9 - sh.cols && n < 6; c++) if (canPlace(state.board, sh, r, c)) n++;
+    minSpots = Math.min(minSpots, n);
+  });
+  const risk = minSpots === Infinity ? 'low' : minSpots <= 2 ? 'high' : minSpots <= 5 ? 'medium' : 'low';
+  return { holes, room, risk };
+}
+function renderCoach() {
+  const strip = $('coach');
+  strip.classList.toggle('hide', coach.mode === 0);
+  if (!coach.mode) return;
+  const h = healthStats();
+  const chips = [
+    { k: 'holes', text: `Holes ${h.holes}`, cls: h.holes === 0 ? 'good' : h.holes <= 2 ? 'mid' : 'bad' },
+    { k: 'room', text: `Room ${h.room}%`, cls: h.room >= COACH_ROOM.good ? 'good' : h.room >= COACH_ROOM.mid ? 'mid' : 'bad' },
+    { k: 'risk', text: `Risk ${h.risk}`, cls: h.risk === 'low' ? 'good' : h.risk === 'medium' ? 'mid' : 'bad' }
+  ];
+  const box = $('coach-chips'); box.textContent = '';
+  chips.forEach((c) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip ' + c.cls; b.textContent = c.text;
+    b.addEventListener('click', () => setStatus(CHIP_HELP[c.k], true, 7000));
+    box.appendChild(b);
+  });
+}
+const COACH_ROOM = { good: 60, mid: 35 };
+
+function hideGrade() {
+  clearTimeout(coach.timer); coach.token++;
+  const g = $('coach-grade'); g.classList.add('hide'); g.textContent = '';
+  $('coach-chips').classList.remove('hide');
+}
+function coachGrade(pre, token) {
+  if (!coach.mode || token !== coach.token) return;
+  const gr = bot.grade(pre.board, pre.tray, pre.slot, pre.ar, pre.ac);
+  if (!gr || token !== coach.token) return;
+  if (coach.mode === 1 && gr.level !== 'costly') return;
+  const ex = bot.explain(pre.board, pre.tray[pre.slot], pre.ar, pre.ac);
+  const warn = ex.chips.find((c) => !c.good), good = ex.chips.find((c) => c.good && c.kind !== 'space') || ex.chips[0];
+  const bestFirst = gr.best.moves[0];
+  let text, cls, ms;
+  if (gr.level === 'great') { text = '✓ Great move · ' + good.text; cls = 'good'; ms = 3000; }
+  else if (gr.level === 'ok') { text = '○ OK move' + (warn ? ' · ' + warn.text : ''); cls = 'mid'; ms = 3000; }
+  else {
+    const reason = bestFirst && bestFirst.units > 0 && ex.units === 0 ? `Missed a clear (+${bestFirst.gained})` : (warn ? warn.text : 'A better spot existed');
+    text = '⚠ Costly · ' + reason; cls = 'bad'; ms = 8000;
+  }
+  const box = $('coach-grade'); box.textContent = '';
+  const pill = document.createElement('span'); pill.className = 'chip ' + cls; pill.textContent = text; box.appendChild(pill);
+  if (gr.level === 'costly') {
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'chip act'; btn.textContent = 'Better move ▸';
+    btn.addEventListener('click', () => {
+      if (state.busy || auto.active || !state.undo.length) return;
+      hideGrade(); performUndo(); showHint();
+    });
+    box.appendChild(btn);
+  }
+  $('coach-chips').classList.add('hide'); box.classList.remove('hide');
+  coach.timer = setTimeout(hideGrade, ms);
+}
+function applyCoach(mode, announce) {
+  coach.mode = mode;
+  hideGrade();
+  const b = $('btn-coach'); b.dataset.mode = String(mode); b.title = 'Coach: ' + COACH_NAMES[mode];
+  renderCoach();
+  if (announce) setStatus(`🎓 Coach ${COACH_NAMES[mode]}: ${COACH_INFO[mode]}`, true, 5000);
+}
+
+/* ----- Claude plays ----- */
+function syncActions() {
+  const idle = !auto.active && !state.busy && !state.over;
+  const hb = $('btn-hint'), cb = $('btn-claude');
+  hb.disabled = !idle;
+  $('btn-auto').disabled = !idle;
+  cb.disabled = auto.active ? false : !(idle && auto.sample);
+  cb.classList.toggle('stop', auto.active);
+  $('claude-label').textContent = auto.active ? 'Stop' : 'Claude';
+  $('claude-emoji').textContent = auto.active ? '⏹' : '🤖';
+}
+
+function initClaude() {
+  const btn = $('btn-claude');
+  let tries = 0;
+  const attempt = () => {
+    try {
+      if (window.claude && typeof window.claude.use === 'function') {
+        window.claude.use('sample').then((smp) => {
+          if (!smp) { btn.classList.add('hide'); return; }
+          auto.sample = smp; syncActions();
+        }).catch(() => btn.classList.add('hide'));
+        return;
+      }
+    } catch (e) { /* fall through */ }
+    if (++tries < 20) setTimeout(attempt, 500); else btn.classList.add('hide');
+  };
+  attempt();
+}
+
+function buildPrompt(want) {
+  const rows = state.board.map((r, i) => 'r' + i + ' ' + r.map((v) => (v ? '#' : '.')).join('')).join('\n');
+  const pieces = [], cands = [];
+  state.tray.forEach((sh, slot) => {
+    if (!sh) return;
+    const art = [];
+    const occ = new Set(sh.cells.map(([r, c]) => r * 9 + c));
+    for (let r = 0; r < sh.rows; r++) { let line = ''; for (let c = 0; c < sh.cols; c++) line += occ.has(r * 9 + c) ? '#' : '.'; art.push(line); }
+    pieces.push(`slot ${slot}: ${art.join('/')}`);
+    const list = bot.candidates(state.board, sh, 8)
+      .map((x) => `${x.r},${x.c}${x.units ? ' clr' + x.units : ''} +${x.gained}${x.iso ? ' iso' + x.iso : ''}`);
+    cands.push(`slot ${slot}: ${list.join(' | ') || 'does not fit'}`);
+  });
+  const plan = bot.planRound(state.board, state.tray);
+  const sugg = plan ? plan.moves.slice(0, want).map((m) => `slot ${m.slot}@${m.row},${m.col}`).join(' -> ') : 'none';
+  return [
+    'Play Blockudoku for the player. Board 9x9. A row, a column or a 3x3 box that is completely filled clears; clearing several at once scores far more. The game ends when no remaining piece fits.',
+    'A move = slot + (row,col) of the TOP-LEFT cell of the piece drawing. "#" cells of the drawing must land on empty board cells, "." cells are ignored. Rows and columns are 0-8.',
+    'Board (# filled, . empty):', rows,
+    'Pieces in the tray (rows separated by /):', pieces.join('\n'),
+    'Good placements per piece on the CURRENT board (row,col; clr = groups cleared; +points; iso = isolated empty cells it would create):', cands.join('\n'),
+    'Engine suggestion: ' + sugg,
+    (want === 1 ? 'Choose the single best next move.' : `Choose the order and placement of all ${want} pieces.`) +
+      ' Earlier moves change the board for later ones. Prefer clears, keep large empty areas, avoid isolated holes, keep room for big pieces. You may deviate from the suggestion, but every move must be legal.',
+    'Reply with JSON only, no other text: {"moves":[{"slot":0,"row":3,"col":4}],"why":"max 12 words"}'
+  ].join('\n');
+}
+
+function parseClaudeAnswer(text, want) {
+  const m = /\{[\s\S]*\}/.exec(String(text || ''));
+  if (!m) throw { code: 'unusable' };
+  let j;
+  try { j = JSON.parse(m[0]); } catch (e) { throw { code: 'unusable' }; }
+  const moves = (Array.isArray(j.moves) ? j.moves : [])
+    .map((x) => ({ slot: Number(x && x.slot), row: Number(x && x.row), col: Number(x && x.col) }))
+    .filter((x) => Number.isInteger(x.slot) && Number.isInteger(x.row) && Number.isInteger(x.col))
+    .slice(0, want);
+  if (!moves.length) throw { code: 'unusable' };
+  return { moves, why: String(j.why || '').replace(/\s+/g, ' ').trim().slice(0, 90) };
+}
+
+async function askClaude(want) {
+  const smp = auto.sample;
+  if (!smp) throw { code: 'unavailable' };
+  const ctrl = new AbortController();
+  auto.ctrl = ctrl; auto.timedOut = false;
+  const timer = setTimeout(() => { auto.timedOut = true; ctrl.abort(); }, 60000);
+  try {
+    const out = await smp(buildPrompt(want), { signal: ctrl.signal, modelTier: 'quick', cache: false });
+    return parseClaudeAnswer(out && out.text, want);
+  } finally { clearTimeout(timer); auto.ctrl = null; }
+}
+
+function explainClaudeError(e) {
+  const code = e && e.code;
+  if (auto.timedOut) return 'Claude took too long.';
+  if (code === 'not_granted') {
+    auto.sample = null; $('btn-claude').classList.add('hide');
+    return 'Claude access was not granted.';
+  }
+  if (code === 'rate_limited') return 'Claude is rate-limited right now.';
+  if (code === 'unusable') return "Claude's answer was not usable.";
+  return "Claude couldn't answer.";
+}
+
+auto.sleep = (ms) => new Promise((res) => {
+  const t = setTimeout(() => { auto.wake = null; res(); }, ms);
+  auto.wake = () => { clearTimeout(t); auto.wake = null; res(); };
+});
+
+function stopAuto() {
+  auto.stop = true;
+  if (auto.ctrl) auto.ctrl.abort();
+  if (auto.wake) auto.wake();
+}
+function haltAuto() {          // used by New Game: invalidate any running round
+  auto.id++; auto.stop = true;
+  if (auto.ctrl) auto.ctrl.abort();
+  if (auto.wake) auto.wake();
+  auto.active = false; auto.ctrl = null;
+  marathon.running = false; marathon.caption = ''; releaseWake(); marathonUI(false);
+  clearPreview();
+}
+
+/** Plays the rest of the current tray ('round') or one piece ('move'). Claude chooses; the page validates every move; the offline bot covers any gap. */
+async function runAuto(mode) {
+  if (auto.active || state.over || state.busy) return;
+  clearHint(); clearPreview();
+  state.selected = null; renderTray();
+  const run = ++auto.id;
+  auto.active = true; auto.stop = false;
+  updateHUD();
+  const alive = () => run === auto.id && !auto.stop;
+  const want = mode === 'move' ? 1 : state.tray.filter(Boolean).length;
+
+  let plan = null, note = '', usedBot = false, played = 0, snapped = false;
+  setStatus('🤖 Claude is thinking…', true);
+  try {
+    plan = await askClaude(want);
+  } catch (e) {
+    if (alive()) note = explainClaudeError(e);
+  }
+  if (alive() && plan && plan.why) setStatus('🤖 ' + plan.why, true);
+  if (alive() && !plan) { usedBot = true; setStatus(note + ' The offline bot plays instead.', true); }
+
+  for (let i = 0; i < want && alive() && !state.over; i++) {
+    let mv = plan && plan.moves[i];
+    let shape = mv && state.tray[mv.slot];
+    if (!shape || !canPlace(state.board, shape, mv.row, mv.col)) {
+      const fb = bot.planRound(state.board, state.tray);
+      if (!fb || !fb.moves.length) break;
+      mv = fb.moves[0]; shape = state.tray[mv.slot];
+      if (plan) usedBot = true;
+    }
+    const t0 = performance.now();
+    const who = plan && plan.moves[i] === mv ? (plan.why || '') : 'offline bot';
+    setStatus(`🤖 ${i + 1}/${want}${who ? ' · ' + who : ''}`, true);
+    state.selected = mv.slot; renderTray();
+    showPreview(shape, mv.row, mv.col, 'ai');
+    await auto.sleep(PREVIEW_MS);
+    if (!alive()) break;
+    clearPreview();
+    if (!placePiece(mv.slot, mv.row, mv.col, { snapshot: !snapped })) break;
+    snapped = true; played++;
+    while (state.busy && alive()) await auto.sleep(60);
+    const rest = MOVE_MS - (performance.now() - t0);
+    if (rest > 0) await auto.sleep(rest);
+  }
+
+  if (run !== auto.id) return;                    // New Game took over
+  clearPreview();
+  state.selected = null; renderTray();
+  auto.active = false; auto.ctrl = null; auto.wake = null;
+  updateHUD();
+  if (auto.stop) setStatus(played ? 'Stopped after ' + played + (played === 1 ? ' move.' : ' moves.') : 'Stopped.', true, 4000);
+  else if (!plan) setStatus((note ? note + ' ' : '') + 'Offline bot played ' + played + (played === 1 ? ' move.' : ' moves.'), true);
+  else if (usedBot) setStatus('One of Claude’s moves was not legal, so the offline bot filled in.', true);
+  else if (plan && plan.why) setStatus('🤖 ' + plan.why, true);   // keeps Claude's reason until the next move
+}
+
+
+/* ----- Auto-play: the offline engine plays up to 150 moves at a watchable pace; Claude comments once at the end ----- */
+const MARATHON_CAP = 150;
+const SPEEDS = [{ name: 'Slow', ms: 1050 }, { name: 'Normal', ms: 600 }, { name: 'Fast', ms: 300 }];
+const marathon = { cap: MARATHON_CAP, speed: 1, paused: false, running: false, scale: 1, stats: null, caption: '' };
+auto.lock = null;
+
+async function acquireWake() {
+  try {
+    if (navigator.wakeLock && !auto.lock) {
+      auto.lock = await navigator.wakeLock.request('screen');
+      auto.lock.addEventListener('release', () => { auto.lock = null; });
+    }
+  } catch (e) { /* not supported or refused: fine */ }
+}
+function releaseWake() { try { if (auto.lock) auto.lock.release(); } catch (e) { /* ignore */ } auto.lock = null; }
+
+function marathonUI(on) {
+  $('marathonbar').classList.toggle('hide', !on);
+  document.querySelector('.actionbar').classList.toggle('hide', on);
+  if (!on) { $('m-prog').style.width = '0'; marathon.paused = false; marathonPauseLabel(); }
+}
+function marathonPauseLabel() {
+  $('m-pause-emoji').textContent = marathon.paused ? '▶' : '⏸';
+  $('m-pause-label').textContent = marathon.paused ? 'Resume' : 'Pause';
+}
+function marathonStatus() {
+  const st = marathon.stats; if (!st) return;
+  const n = Math.min(st.moves + (marathon.paused ? 0 : 1), marathon.cap);
+  setStatus(`${marathon.paused ? '⏸ Paused' : '▶'} ${n}/${marathon.cap}${marathon.caption ? ' · ' + marathon.caption : ' · score ' + fmt(state.score)}`, true);
+  $('m-prog').style.width = (100 * st.moves / marathon.cap) + '%';
+}
+function setMarathonPaused(p) {
+  if (!marathon.running) return;
+  marathon.paused = p; marathonPauseLabel(); marathonStatus();
+  if (!p) { acquireWake(); if (auto.wake) auto.wake(); }
+}
+function cycleSpeed() {
+  marathon.speed = (marathon.speed + 1) % SPEEDS.length;
+  $('m-speed-label').textContent = SPEEDS[marathon.speed].name;
+}
+
+async function runMarathon() {
+  if (auto.active || state.over || state.busy) return;
+  clearHint(); clearPreview();
+  state.selected = null; renderTray();
+  const run = ++auto.id;
+  auto.active = true; auto.stop = false;
+  marathon.running = true; marathon.paused = false;
+  const st = marathon.stats = { moves: 0, startScore: state.score, clears: 0, maxStreak: state.streak, bestMove: 0 };
+  const alive = () => run === auto.id && !auto.stop;
+  marathonUI(true); updateHUD(); marathonStatus();
+  acquireWake();
+  let stuck = false;
+
+  while (alive() && st.moves < marathon.cap && !state.over && !stuck) {
+    const plan = bot.planRound(state.board, state.tray);
+    if (!plan || !plan.moves.length) break;
+    let placedInRound = 0;
+    for (const mv of plan.moves) {
+      if (!alive() || st.moves >= marathon.cap) break;
+      while (marathon.paused && alive()) await auto.sleep(120);
+      if (!alive()) break;
+      const shape = state.tray[mv.slot];
+      if (!shape || !canPlace(state.board, shape, mv.row, mv.col)) break;      // board changed: plan again
+      const per = Math.max(40, SPEEDS[marathon.speed].ms * marathon.scale);
+      const t0 = performance.now();
+      marathon.caption = bot.explain(state.board, shape, mv.row, mv.col).chips.slice(0, 2).map((c) => c.text).join(' · ');
+      marathonStatus();
+      state.selected = mv.slot; renderTray();
+      showPreview(shape, mv.row, mv.col, 'ai');
+      await auto.sleep(per * 0.6);
+      if (!alive()) break;
+      clearPreview();
+      const before = state.score;
+      if (!placePiece(mv.slot, mv.row, mv.col, { snapshot: st.moves === 0 })) break;
+      st.moves++; placedInRound++;
+      st.clears += mv.units || 0;
+      st.maxStreak = Math.max(st.maxStreak, state.streak);
+      st.bestMove = Math.max(st.bestMove, state.score - before);
+      marathonStatus();
+      while (state.busy && alive()) await auto.sleep(40);
+      const rest = per - (performance.now() - t0);
+      if (rest > 0) await auto.sleep(rest);
+    }
+    if (!placedInRound) stuck = true;
+  }
+
+  if (run !== auto.id) return;                    // New Game took over (haltAuto already cleaned up)
+  clearPreview();
+  state.selected = null; renderTray();
+  const stopped = auto.stop, over = state.over, capped = st.moves >= marathon.cap;
+  auto.active = false; auto.ctrl = null; auto.wake = null;
+  marathon.running = false; marathon.caption = '';
+  releaseWake(); marathonUI(false); updateHUD();
+  const gain = state.score - st.startScore;
+  if (over) setStatus(`Game over after ${st.moves} auto moves · +${fmt(gain)} points`, true);
+  else if (stopped) setStatus(`Stopped after ${st.moves} moves · +${fmt(gain)} points`, true, 6000);
+  else if (capped) showMarathonDone();
+  else setStatus(`Auto-play ended after ${st.moves} moves · +${fmt(gain)} points`, true, 6000);
+}
+
+let doneToken = 0;
+function showMarathonDone() {
+  const st = marathon.stats, gain = state.score - st.startScore;
+  $('md-title').textContent = `${st.moves} moves done`;
+  $('md-sub').textContent = state.score >= state.best && state.score > 0 ? '🏆 New personal best!' : `Best so far: ${fmt(state.best)}`;
+  $('md-gain').textContent = '+' + fmt(gain);
+  $('md-score').textContent = fmt(state.score);
+  $('md-clears').textContent = fmt(st.clears);
+  $('md-streak').textContent = st.maxStreak + '×';
+  const box = $('md-claude'), token = ++doneToken;
+  box.classList.add('hide'); box.textContent = '';
+  showModal($('mdone'));
+  setStatus(`Auto-play finished · +${fmt(gain)} points in ${st.moves} moves`, true, 8000);
+  if (auto.sample) {
+    box.textContent = '🤖 Claude is writing a comment…'; box.classList.remove('hide');
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
+    const prompt = `A Blockudoku engine just played ${st.moves} moves for the player (9x9 board, rows/columns/3x3 boxes clear). Result: +${gain} points (score ${state.score}), ${st.clears} line groups cleared, best streak ${st.maxStreak}, best single move +${st.bestMove}, board ${state.board.flat().filter(Boolean).length}/81 cells filled now. Write ONE upbeat, concrete comment for the player, max 30 words, plain text, no emoji, no markdown.`;
+    auto.sample(prompt, { signal: ctrl.signal, modelTier: 'quick', cache: false })
+      .then((out) => {
+        if (token !== doneToken) return;
+        const t = String(out && out.text || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+        if (t) box.textContent = '🤖 ' + t; else box.classList.add('hide');
+      })
+      .catch(() => { if (token === doneToken) box.classList.add('hide'); })
+      .finally(() => clearTimeout(timer));
+  }
+}
+function closeMarathonDone() { doneToken++; hideModal($('mdone')); }
+
+
+/* =====================================================================
+   8. INPUT: drag & drop, tap-to-select + tap-to-place
+   ===================================================================== */
+const drag = { active: false, idx: -1, pid: null, sx: 0, sy: 0, moved: false, cell: 40, lift: 0, target: null, el: null };
+
+function buildProxy(shape, cell) {
+  proxyEl.textContent = '';
+  proxyEl.style.gridTemplateColumns = `repeat(${shape.cols}, ${cell}px)`;
+  proxyEl.style.gridTemplateRows = `repeat(${shape.rows}, ${cell}px)`;
+  const occ = new Set(shape.cells.map(([r, c]) => r * 9 + c));
+  for (let r = 0; r < shape.rows; r++) for (let c = 0; c < shape.cols; c++) {
+    const d = document.createElement('div');
+    d.className = 'pc';
+    if (occ.has(r * 9 + c)) { const t = document.createElement('div'); t.className = 'tile'; d.appendChild(t); }
+    proxyEl.appendChild(d);
+  }
+}
+
+function dragMove(x, y) {
+  const shape = state.tray[drag.idx];
+  if (!shape) return;
+  const w = shape.cols * drag.cell, h = shape.rows * drag.cell;
+  const left = x - w / 2, top = y - h / 2 - drag.lift;
+  proxyEl.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  const m = gridMetrics();
+  drag.target = resolveAnchor(shape, (top - m.top) / m.cell, (left - m.left) / m.cell);
+  if (drag.target) showPreview(shape, drag.target.r, drag.target.c); else clearPreview();
+}
+
+function endDrag(cancelled) {
+  if (!drag.active) return;
+  const { idx, moved, target, el, pid } = drag;
+  drag.active = false; drag.pid = null; drag.target = null;
+  proxyEl.style.display = 'none';
+  if (el) { el.classList.remove('dragging-source'); try { el.releasePointerCapture(pid); } catch (e) { /* ignore */ } }
+  clearPreview();
+  if (cancelled) { renderTray(); return; }
+  if (!moved) {                                   // a tap: toggle selection
+    state.selected = state.selected === idx ? null : idx;
+    renderTray();
+    return;
+  }
+  if (!target || !placePiece(idx, target.r, target.c)) { sfx.invalid(); shake(); renderTray(); }
+}
+function cancelDrag() { endDrag(true); }
+function shake() { frameEl.classList.remove('shake'); void frameEl.offsetWidth; frameEl.classList.add('shake'); }
+
+slotEls.forEach((el, idx) => {
+  el.addEventListener('pointerdown', (e) => {
+    if (drag.active || state.busy || state.over || auto.active) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const shape = state.tray[idx];
+    if (!shape) return;
+    e.preventDefault();
+    clearHint(); resetStatus();
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    const m = gridMetrics(), touch = e.pointerType !== 'mouse';
+    drag.active = true; drag.idx = idx; drag.pid = e.pointerId; drag.sx = e.clientX; drag.sy = e.clientY;
+    drag.moved = false; drag.cell = m.cell; drag.target = null; drag.el = el;
+    drag.lift = touch ? Math.max(64, shape.rows * m.cell * 0.7) : Math.max(22, shape.rows * m.cell * 0.35);
+    sfx.pickup();
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!drag.active || e.pointerId !== drag.pid) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) <= 6) return;
+      drag.moved = true;                          // from here on it is a drag, not a tap
+      state.selected = null;
+      const shape = state.tray[drag.idx];
+      buildProxy(shape, drag.cell);
+      proxyEl.style.display = 'grid';
+      el.classList.add('dragging-source');
+    }
+    dragMove(e.clientX, e.clientY);
+  });
+  el.addEventListener('pointerup', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(false); });
+  el.addEventListener('pointercancel', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(true); });   // never drop on cancel
+  el.addEventListener('lostpointercapture', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(true); });
+  el.addEventListener('keydown', (e) => {         // keyboard: Enter/Space selects a piece
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!state.tray[idx] || state.busy || state.over || auto.active) return;
+      state.selected = state.selected === idx ? null : idx;
+      renderTray();
+    }
+  });
+});
+
+function tapAnchor(r, c, shape) { return { r: r - Math.floor((shape.rows - 1) / 2), c: c - Math.floor((shape.cols - 1) / 2) }; }
+function hoverPreview(r, c) {
+  const shape = state.tray[state.selected];
+  if (!shape) return;
+  const a = tapAnchor(r, c, shape);
+  if (canPlace(state.board, shape, a.r, a.c)) showPreview(shape, a.r, a.c); else clearPreview();
+}
+function tapPlace(r, c) {
+  if (state.busy || state.over || auto.active) return;
+  const shape = state.tray[state.selected];
+  if (!shape) return;
+  const a = tapAnchor(r, c, shape);                 // same anchor as the preview showed
+  if (!placePiece(state.selected, a.r, a.c)) { sfx.invalid(); shake(); }
+}
+
+/* =====================================================================
+   9. PERSISTENCE
+   ===================================================================== */
+function save() {
+  store.set(KEY_SAVE, JSON.stringify({
+    v: 3, board: state.board, tray: state.tray.map((s) => (s ? s.id : null)),
+    score: state.score, streak: state.streak, over: state.over, undo: state.undo
+  }));
+}
+function validBoard(b) { return Array.isArray(b) && b.length === 9 && b.every((r) => Array.isArray(r) && r.length === 9 && r.every((v) => v === 0 || v === 1)); }
+function load() {
+  try {
+    const raw = store.get(KEY_SAVE);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    if (!s || s.v !== 3 || !validBoard(s.board) || !Array.isArray(s.tray) || s.tray.length !== 3) return false;
+    state.board = s.board.map((r) => r.slice());
+    state.tray = s.tray.map((id) => (id ? shapeFromId(id) : null));
+    state.score = Math.max(0, Number(s.score) || 0);
+    state.streak = Math.max(0, Number(s.streak) || 0);
+    state.over = !!s.over;
+    const arr = Array.isArray(s.undo) ? s.undo : [];
+    state.undo = arr
+      .filter((u) => u && validBoard(u.board) && Array.isArray(u.tray) && u.tray.length === 3)
+      .slice(-MAX_UNDO)
+      .map((u) => ({ board: u.board.map((r) => r.slice()), tray: u.tray.map((id) => (SHAPE_BY_ID.has(id) ? id : null)),
+                     score: Number(u.score) || 0, streak: Number(u.streak) || 0, best: Number(u.best) || 0 }));
+    if (state.tray.every((x) => !x)) dealTray();
+    state.best = Math.max(state.best, state.score);
+    return true;
+  } catch (e) { return false; }
+}
+
+/* =====================================================================
+   10. MODALS, THEME, BUTTONS
+   ===================================================================== */
+function showModal(m) { m.classList.add('open'); }
+function hideModal(m) { m.classList.remove('open'); }
+function showGameOver() {
+  $('go-score').textContent = fmt(state.score);
+  $('go-best').textContent = fmt(state.best);
+  $('go-record').classList.toggle('hide', !(state.score > 0 && state.score >= state.best));
+  $('go-undo').classList.toggle('hide', !state.undo.length);
+  showModal(gameoverEl);
+}
+
+function applyTheme(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  $('icon-moon').classList.toggle('hide', dark);
+  $('icon-sun').classList.toggle('hide', !dark);
+  store.set(KEY_DARK, String(dark));
+}
+function syncSoundIcon() {
+  $('icon-sound-on').classList.toggle('hide', sfx.muted);
+  $('icon-sound-off').classList.toggle('hide', !sfx.muted);
+}
+
+undoBtn.addEventListener('click', performUndo);
+$('go-undo').addEventListener('click', performUndo);
+$('go-again').addEventListener('click', newGame);
+$('btn-coach').addEventListener('click', () => { const m = (coach.mode + 1) % 3; store.set(KEY_COACH, String(m)); applyCoach(m, true); });
+$('btn-sound').addEventListener('click', () => { sfx.toggle(); syncSoundIcon(); if (!sfx.muted) sfx.pickup(); });
+$('btn-theme').addEventListener('click', () => applyTheme(!document.documentElement.classList.contains('dark')));
+$('btn-new').addEventListener('click', () => {
+  if (state.score === 0 && !state.undo.length) newGame(); else showModal(confirmEl);
+});
+$('cf-cancel').addEventListener('click', () => hideModal(confirmEl));
+$('cf-ok').addEventListener('click', newGame);
+$('btn-hint').addEventListener('click', showHint);
+$('btn-claude').addEventListener('click', () => {
+  if (auto.active) { stopAuto(); return; }
+  if (state.busy || state.over) return;
+  const n = state.tray.filter(Boolean).length;
+  $('ch-round-sub').textContent = n === 1 ? 'the last piece in the tray' : `all ${n} pieces in the tray`;
+  $('ch-move').classList.toggle('hide', n < 2);
+  showModal(chooserEl);
+});
+$('ch-cancel').addEventListener('click', () => hideModal(chooserEl));
+$('ch-round').addEventListener('click', () => { hideModal(chooserEl); runAuto('round'); });
+$('ch-move').addEventListener('click', () => { hideModal(chooserEl); runAuto('move'); });
+$('btn-auto').addEventListener('click', () => { if (!state.busy && !state.over && !auto.active) runMarathon(); });
+$('m-pause').addEventListener('click', () => setMarathonPaused(!marathon.paused));
+$('m-speed').addEventListener('click', cycleSpeed);
+$('m-stop').addEventListener('click', () => { if (auto.active) stopAuto(); });
+$('md-close').addEventListener('click', closeMarathonDone);
+$('md-more').addEventListener('click', () => { closeMarathonDone(); runMarathon(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && marathon.running && !marathon.paused) setMarathonPaused(true); });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (confirmEl.classList.contains('open')) { hideModal(confirmEl); return; }
+    if (chooserEl.classList.contains('open')) { hideModal(chooserEl); return; }
+    if ($('mdone').classList.contains('open')) { closeMarathonDone(); return; }
+    if (auto.active) { stopAuto(); return; }
+    if (drag.active) { cancelDrag(); return; }
+    if (state.selected !== null) { state.selected = null; clearPreview(); renderTray(); }
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    performUndo();
+  }
+});
+window.addEventListener('blur', cancelDrag);
+
+/* =====================================================================
+   11. START
+   ===================================================================== */
+(function start() {
+  const saved = store.get(KEY_DARK);
+  const prefersDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  applyTheme(saved !== null ? saved === 'true' : prefersDark);
+  syncSoundIcon();
+  { const cm = parseInt(store.get(KEY_COACH), 10); coach.mode = cm >= 0 && cm <= 2 ? cm : 0; }
+  buildBoard();
+  particles.init();
+  if (!load()) dealTray();
+  renderBoard(); renderTray(); updateHUD();
+  applyCoach(coach.mode, false);
+  initClaude();
+  if (state.over) showGameOver(); else checkGameOver();
+
+  // test hook (harmless): lets automated checks read the game state
+  window.__blockudoku = { coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
+})();
+
+})();
+</script>
+</body>
+</html>
