@@ -1057,7 +1057,10 @@ function placePiece(slot, ar, ac, opts) {
     sfx.place();
   }
   state.score += gained;
-  if (units >= 2 && state.tips < TIPS.max) { state.tips++; if (coach.mode && !auto.active) setStatus('💡 +1 tip earned (' + state.tips + ')', true, 3500); }
+  if (units >= 1 && state.tips < TIPS.max) {       // every cleared row, column or box gives one tip back
+    const got = Math.min(units, TIPS.max - state.tips); state.tips += got;
+    if (coach.mode && !auto.active) setStatus('💡 +' + got + ' tip' + (got > 1 ? 's' : '') + ' earned · ' + state.tips + ' left', true, 3500);
+  }
   if (state.score > state.best) { state.best = state.score; store.set(KEY_BEST, String(state.best)); }
   spawnCallout(ar + shape.rows / 2, ac + shape.cols / 2, gained, units, state.streak);
 
@@ -1378,7 +1381,7 @@ const CHIP_HELP = {
   holes: 'Holes: single empty cells that no piece can fill. They block their lines for good, so avoid creating them.',
   room: 'Room: how much free space is left for the shapes that usually come. Low room means big pieces stop fitting.',
   risk: 'Risk: how few spots your tightest piece has. High means you may get stuck soon.',
-  tips: 'Tips: hold a piece for about half a second to see its 3 best spots. Each use costs 1. Clearing 2+ lines at once earns 1 back (max 5).'
+  tips: 'Tips: hold a piece for about half a second to see its 3 best spots. Each use costs 1. Every row, column or box you clear earns 1 back (max 5).'
 };
 function healthStats() {
   const holes = bot.stats(state.board).iso;
@@ -1778,7 +1781,7 @@ function showMarathonDone() {
 function closeMarathonDone() { doneToken++; hideModal($('mdone')); }
 
 
-/* ---- Top-3 spots: hold a tray piece to see where it fits best (costs a tip; clearing 2+ lines at once earns one) ---- */
+/* ---- Top-3 spots: hold a tray piece to see where it fits best (costs a tip; every cleared row, column or box earns one) ---- */
 const TIPS = { start: 3, max: 5, holdMs: 420, showMs: 10000 };
 const topUI = { slot: -1, paid: '', els: [], timer: 0 };
 function hideSpots() {
@@ -1849,7 +1852,7 @@ function holdTips(idx) {
   if (!coach.mode) { setStatus('Top spots need Coach on Tips or Full', true, 3500); return false; }
   const key = idx + '|' + trayKey();
   const free = topUI.paid === key;                       // asking again about the same position costs nothing
-  if (!free && state.tips <= 0) { setStatus('No tips left · clear 2+ lines at once to earn one', true, 4500); return false; }
+  if (!free && state.tips <= 0) { setStatus('No tips left · clear a row, column or box to earn one', true, 4500); return false; }
   const spots = bot.topSpots(state.board, state.tray, idx, 3, lite.on ? 6 : 8);
   if (!spots.length) { setStatus('This piece fits nowhere right now', true, 3500); return false; }
   if (!free) { state.tips--; topUI.paid = key; save(); renderCoach(); }
