@@ -108,6 +108,18 @@
   .clear-label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; text-align: center; white-space: nowrap;
     background: #f59e0b; color: #1f2937; border-radius: 9px; padding: 2px 8px; font-weight: 800; font-size: 14px; line-height: 1.15; }
   .clear-label small { display: block; font-size: 10px; font-weight: 700; opacity: .8; letter-spacing: .02em; }
+  /* top-3 spots: hold a tray piece */
+  .tip-cell { position: absolute; box-sizing: border-box; border-radius: 5px; pointer-events: none; }
+  .tip-cell.t1 { background: rgba(16,185,129,.32); border: 2px solid #10b981; }
+  .tip-cell.t2 { background: rgba(59,130,246,.30); border: 2px solid #3b82f6; }
+  .tip-cell.t3 { background: rgba(139,92,246,.30); border: 2px solid #8b5cf6; }
+  .tip-dot { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; color: #fff; text-align: center; pointer-events: none;
+    font: 800 13px/22px -apple-system, system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .tip-dot.t1, .tip-pill.t1 { background: #059669; } .tip-dot.t2, .tip-pill.t2 { background: #2563eb; } .tip-dot.t3, .tip-pill.t3 { background: #7c3aed; }
+  .tip-pill { position: absolute; transform: translateX(-50%); pointer-events: none; white-space: nowrap; color: #fff; border-radius: 9px; padding: 0 7px;
+    font: 700 11px/20px -apple-system, system-ui, sans-serif; }
+  .tip-pill.bad { box-shadow: 0 0 0 2px #ef4444; }
+  html.lite .tip-dot { box-shadow: none !important; }
   /* Lite mode: for old / slow devices. No shadows, blur, gradients, animations or particles. */
   html.lite *, html.lite *::before, html.lite *::after { animation: none !important; transition: none !important; text-shadow: none !important; }
   html.lite .tile { background: var(--tile-mid); box-shadow: none; }
@@ -677,7 +689,8 @@ const state = {
   undo: [],          // stack of snapshots (newest last, max 5); a Claude round is one entry
   selected: null,    // tray slot selected for tap-to-place
   over: false,
-  busy: false        // true during the clear animation
+  busy: false,       // true during the clear animation
+  tips: 3            // charges for 'hold a piece for its top-3 spots'
 };
 let fxTimer = null, overTimer = null, scoreAnimId = 0;
 const auto = { active: false, id: 0, stop: false, ctrl: null, wake: null, sample: null, timedOut: false };
@@ -1002,7 +1015,7 @@ function showClearInfo(shape, ar, ac, units, list) {
    ===================================================================== */
 function snapshot() {
   return { board: state.board.map((r) => r.slice()), tray: state.tray.map((s) => (s ? s.id : null)),
-           score: state.score, streak: state.streak, best: state.best };
+           score: state.score, streak: state.streak, best: state.best, tips: state.tips };
 }
 
 function pushUndo() {
@@ -1018,6 +1031,7 @@ function placePiece(slot, ar, ac, opts) {
 
   clearPreview();
   clearHint();
+  hideSpots();
   if (!auto.active) resetStatus();
   hideGrade();
   const coachPre = coach.mode && !auto.active ? { board: state.board.map((r) => r.slice()), tray: state.tray.slice(), slot, ar, ac } : null;
@@ -1043,6 +1057,7 @@ function placePiece(slot, ar, ac, opts) {
     sfx.place();
   }
   state.score += gained;
+  if (units >= 2 && state.tips < TIPS.max) { state.tips++; if (coach.mode && !auto.active) setStatus('💡 +1 tip earned (' + state.tips + ')', true, 3500); }
   if (state.score > state.best) { state.best = state.score; store.set(KEY_BEST, String(state.best)); }
   spawnCallout(ar + shape.rows / 2, ac + shape.cols / 2, gained, units, state.streak);
 
@@ -1094,6 +1109,8 @@ function performUndo() {
   state.score = s.score;
   state.streak = s.streak;
   state.best = s.best;                              // an undone move must not leave its record behind
+  state.tips = Number.isFinite(s.tips) ? s.tips : state.tips;   // earning a tip can be undone, spending one cannot be gamed
+  hideSpots();
   store.set(KEY_BEST, String(state.best));
   state.selected = null; state.over = false;
   clearTimeout(overTimer);
@@ -1106,9 +1123,9 @@ function performUndo() {
 function newGame() {
   clearTimeout(fxTimer); fxTimer = null;
   clearTimeout(overTimer);
-  cancelDrag(); haltAuto(); clearHint(); resetStatus(); hideGrade(); round = null;
+  cancelDrag(); haltAuto(); clearHint(); resetStatus(); hideGrade(); round = null; hideSpots(); topUI.paid = '';
   state.board = emptyBoard();
-  state.score = 0; state.streak = 0; state.undo = []; state.selected = null; state.over = false; state.busy = false;
+  state.score = 0; state.streak = 0; state.undo = []; state.selected = null; state.over = false; state.busy = false; state.tips = TIPS.start;
   dealTray();
   hideModal(gameoverEl); hideModal(confirmEl);
   calloutsEl.textContent = '';
@@ -1267,6 +1284,33 @@ const bot = {
     return { regret, level, best, mine };
   },
 
+  /** The best distinct spots for one tray piece: ranked by the best round that starts with this piece on that spot. */
+  topSpots(board, tray, slot, n, beam) {
+    const shape = tray[slot];
+    if (!shape) return [];
+    n = n || 3;
+    const all = [];
+    let pls = this.placements(board, shape);
+    if (pls.length > 24) {                          // many spots: score each in one step, run the full search only for the 24 most promising
+      pls = pls.map(([r, c]) => { const sim = this.simulate(board, shape, r, c); return { r, c, q: sim.gained + this.cheap(sim.board) + this.W.mob * this.mobility(sim.board) }; })
+        .sort((a, b) => b.q - a.q).slice(0, 24).map((x) => [x.r, x.c]);
+    }
+    for (const [r, c] of pls) {
+      const m = this.planRound(board, tray, beam || 8, { shape, row: r, col: c });
+      if (m) all.push({ row: r, col: c, value: m.value });
+    }
+    all.sort((a, b) => b.value - a.value);
+    const cellsOf = (x) => new Set(shape.cells.map(([dr, dc]) => (x.row + dr) * 9 + x.col + dc));
+    const out = [];
+    for (const x of all) {                          // first pass: spots that do not overlap each other
+      if (out.length >= n) break;
+      const cs = cellsOf(x);
+      if (out.every((o) => { for (const k of cellsOf(o)) if (cs.has(k)) return false; return true; })) out.push(x);
+    }
+    for (const x of all) { if (out.length >= n) break; if (!out.includes(x)) out.push(x); }   // fewer than n disjoint spots: fill up
+    return out.map((x) => Object.assign(x, this.explain(board, shape, x.row, x.col)));
+  },
+
   /** Rates a finished round: moves = [{shape,row,col}] in the order they were played, board/tray = the start of the round. */
   roundCheck(board, tray, moves) {
     const best = this.planRound(board, tray);
@@ -1328,12 +1372,13 @@ function showHint() {
 
 /* ----- Coach: board health chips + move grades (all offline) ----- */
 const COACH_NAMES = ['Off', 'Tips', 'Full'];
-const COACH_INFO = ['No coaching.', 'Health chips, a ★ when piece order matters, warnings after costly moves and rounds.', 'Health chips, a ★ when piece order matters, a grade after every move and round.'];
+const COACH_INFO = ['No coaching.', 'Health chips, ★ for piece order, warnings after costly moves and rounds. Hold a piece for its top 3 spots (💡).', 'Health chips, ★ for piece order, a grade after every move and round. Hold a piece for its top 3 spots (💡).'];
 const coach = { mode: 0, token: 0, timer: null };
 const CHIP_HELP = {
   holes: 'Holes: single empty cells that no piece can fill. They block their lines for good, so avoid creating them.',
   room: 'Room: how much free space is left for the shapes that usually come. Low room means big pieces stop fitting.',
-  risk: 'Risk: how few spots your tightest piece has. High means you may get stuck soon.'
+  risk: 'Risk: how few spots your tightest piece has. High means you may get stuck soon.',
+  tips: 'Tips: hold a piece for about half a second to see its 3 best spots. Each use costs 1. Clearing 2+ lines at once earns 1 back (max 5).'
 };
 function healthStats() {
   const holes = bot.stats(state.board).iso;
@@ -1356,7 +1401,8 @@ function renderCoach() {
   const chips = [
     { k: 'holes', text: `Holes ${h.holes}`, cls: h.holes === 0 ? 'good' : h.holes <= 2 ? 'mid' : 'bad' },
     { k: 'room', text: `Room ${h.room}%`, cls: h.room >= COACH_ROOM.good ? 'good' : h.room >= COACH_ROOM.mid ? 'mid' : 'bad' },
-    { k: 'risk', text: `Risk ${h.risk}`, cls: h.risk === 'low' ? 'good' : h.risk === 'medium' ? 'mid' : 'bad' }
+    { k: 'risk', text: `Risk ${h.risk}`, cls: h.risk === 'low' ? 'good' : h.risk === 'medium' ? 'mid' : 'bad' },
+    { k: 'tips', text: `💡 ${state.tips}`, cls: state.tips > 0 ? 'good' : 'bad' }
   ];
   const box = $('coach-chips'); box.textContent = '';
   chips.forEach((c) => {
@@ -1425,6 +1471,7 @@ function applyCoach(mode, announce) {
   coach.mode = mode;
   hideGrade();
   const b = $('btn-coach'); b.dataset.mode = String(mode); b.title = 'Coach: ' + COACH_NAMES[mode];
+  if (!mode) hideSpots();
   renderCoach(); renderSpots(); scheduleOrderTip();
   if (announce) setStatus(`🎓 Coach ${COACH_NAMES[mode]}: ${COACH_INFO[mode]}`, true, 5000);
 }
@@ -1731,10 +1778,92 @@ function showMarathonDone() {
 function closeMarathonDone() { doneToken++; hideModal($('mdone')); }
 
 
+/* ---- Top-3 spots: hold a tray piece to see where it fits best (costs a tip; clearing 2+ lines at once earns one) ---- */
+const TIPS = { start: 3, max: 5, holdMs: 420, showMs: 10000 };
+const topUI = { slot: -1, paid: '', els: [], timer: 0 };
+function hideSpots() {
+  clearTimeout(topUI.timer);
+  topUI.els.forEach((e) => e.remove());
+  topUI.els = []; topUI.slot = -1;
+}
+/** short reason for one spot: what the move clears, or what it does to holes and space */
+function spotReason(shape, sp) {
+  const b = state.board.map((r) => r.slice());
+  for (const [dr, dc] of shape.cells) b[sp.row + dr][sp.col + dc] = 1;
+  const list = findClears(b).list;
+  const rows = list.filter((u) => u.k === 'r').length, cols = list.filter((u) => u.k === 'c').length;
+  let main = '';
+  if (list.length === 1) main = rows ? 'Clears a row' : cols ? 'Clears a column' : 'Clears a box';
+  else if (list.length > 1) main = 'Clears ' + list.length + ' lines';
+  if (sp.dIso > 0) return { text: (main ? main + ' · ' : '') + (sp.dIso === 1 ? 'makes a hole' : 'makes ' + sp.dIso + ' holes'), bad: true };
+  if (main) return { text: main, bad: false };
+  if (sp.dTight >= COACH.tight) return { text: 'Adds narrow pockets', bad: true };
+  if (sp.dTight < 0) return { text: 'Fills a pocket', bad: false };
+  if (sp.dMob >= 0.02) return { text: 'Opens space', bad: false };
+  return { text: 'No new holes', bad: false };
+}
+function showSpots(slot, spots) {
+  hideSpots();
+  const shape = state.tray[slot];
+  if (!shape) return;
+  const m = gridMetrics(), n = m.cell, placed = [];
+  const add = (el) => { calloutsEl.appendChild(el); topUI.els.push(el); return el; };
+  spots.forEach((sp, i) => {
+    const k = 't' + (i + 1);
+    let minR = 9, maxR = 0, minC = 9, maxC = 0;
+    for (const [dr, dc] of shape.cells) {
+      const r = sp.row + dr, c = sp.col + dc;
+      minR = Math.min(minR, r); maxR = Math.max(maxR, r); minC = Math.min(minC, c); maxC = Math.max(maxC, c);
+      const d = document.createElement('div'); d.className = 'tip-cell ' + k;
+      d.style.left = (m.offX + c * n) + 'px'; d.style.top = (m.offY + r * n) + 'px'; d.style.width = n + 'px'; d.style.height = n + 'px';
+      add(d);
+    }
+    // number dot on the occupied cell closest to the middle of the piece
+    const mr = (minR + maxR) / 2, mc = (minC + maxC) / 2;
+    let best = null, bd = 1e9;
+    for (const [dr, dc] of shape.cells) { const d = Math.hypot(sp.row + dr - mr, sp.col + dc - mc); if (d < bd) { bd = d; best = [sp.row + dr, sp.col + dc]; } }
+    const dot = document.createElement('div'); dot.className = 'tip-dot ' + k; dot.textContent = String(i + 1);
+    dot.style.left = (m.offX + (best[1] + 0.5) * n) + 'px'; dot.style.top = (m.offY + (best[0] + 0.5) * n) + 'px';
+    add(dot);
+    // reason pill above the piece, or below it when that is taken or off the board
+    const why = spotReason(shape, sp); sp.reason = why.text;
+    const w = why.text.length * 6.4 + 16, h = 20;
+    const cx = Math.min(m.wrapW - w / 2 - 2, Math.max(w / 2 + 2, m.offX + ((minC + maxC + 1) / 2) * n));
+    const hit = (x, y) => placed.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 + 2 && Math.abs(q.y - y) < h + 2);
+    const ys = [m.offY + minR * n - h - 3, m.offY + (maxR + 1) * n + 3, m.offY + minR * n - 2 * h - 6, m.offY + (maxR + 1) * n + h + 6];
+    let y = ys.find((v) => v >= m.offY - 2 && v + h <= m.offY + 9 * n + 2 && !hit(cx, v));
+    if (y === undefined) y = ys.find((v) => !hit(cx, v)) ?? ys[0];
+    placed.push({ x: cx, y, w });
+    const pill = document.createElement('div'); pill.className = 'tip-pill ' + k + (why.bad ? ' bad' : ''); pill.textContent = why.text;
+    pill.style.left = cx + 'px'; pill.style.top = y + 'px';
+    add(pill);
+  });
+  topUI.slot = slot;
+  topUI.timer = setTimeout(hideSpots, TIPS.showMs);
+}
+/** hold gesture (or key T): show the 3 best spots of one tray piece */
+function holdTips(idx) {
+  if (state.busy || state.over || auto.active) return false;
+  const shape = state.tray[idx];
+  if (!shape) return false;
+  if (!coach.mode) { setStatus('Top spots need Coach on Tips or Full', true, 3500); return false; }
+  const key = idx + '|' + trayKey();
+  const free = topUI.paid === key;                       // asking again about the same position costs nothing
+  if (!free && state.tips <= 0) { setStatus('No tips left · clear 2+ lines at once to earn one', true, 4500); return false; }
+  const spots = bot.topSpots(state.board, state.tray, idx, 3, lite.on ? 6 : 8);
+  if (!spots.length) { setStatus('This piece fits nowhere right now', true, 3500); return false; }
+  if (!free) { state.tips--; topUI.paid = key; save(); renderCoach(); }
+  clearHint(); clearPreview();
+  showSpots(idx, spots);
+  setStatus(`Top ${spots.length} spot${spots.length > 1 ? 's' : ''} for this piece · 💡 ${state.tips} left`, true, TIPS.showMs);   // one line, so the board does not jump
+  return true;
+}
+window.addEventListener('resize', hideSpots);
+
 /* =====================================================================
    8. INPUT: drag & drop, tap-to-select + tap-to-place
    ===================================================================== */
-const drag = { active: false, idx: -1, pid: null, sx: 0, sy: 0, moved: false, cell: 40, lift: 0, target: null, el: null };
+const drag = { active: false, idx: -1, pid: null, sx: 0, sy: 0, moved: false, cell: 40, lift: 0, target: null, el: null, hold: 0, held: false };
 
 function buildProxy(shape, cell) {
   proxyEl.textContent = '';
@@ -1763,11 +1892,13 @@ function dragMove(x, y) {
 function endDrag(cancelled) {
   if (!drag.active) return;
   const { idx, moved, target, el, pid } = drag;
+  clearTimeout(drag.hold);
   drag.active = false; drag.pid = null; drag.target = null;
   proxyEl.style.display = 'none';
   if (el) { el.classList.remove('dragging-source'); try { el.releasePointerCapture(pid); } catch (e) { /* ignore */ } }
   clearPreview();
   if (cancelled) { renderTray(); return; }
+  if (!moved && drag.held) { drag.held = false; renderTray(); return; }   // a hold that showed the top spots: do not also select the piece
   if (!moved) {                                   // a tap: toggle selection
     state.selected = state.selected === idx ? null : idx;
     renderTray();
@@ -1791,6 +1922,9 @@ slotEls.forEach((el, idx) => {
     drag.active = true; drag.idx = idx; drag.pid = e.pointerId; drag.sx = e.clientX; drag.sy = e.clientY;
     drag.moved = false; drag.cell = m.cell; drag.target = null; drag.el = el;
     drag.lift = touch ? Math.max(64, shape.rows * m.cell * 0.7) : Math.max(22, shape.rows * m.cell * 0.35);
+    if (topUI.slot !== idx) hideSpots();
+    drag.held = false; clearTimeout(drag.hold);
+    drag.hold = setTimeout(() => { if (drag.active && !drag.moved && drag.idx === idx && holdTips(idx)) drag.held = true; }, TIPS.holdMs);
     sfx.pickup();
   });
   el.addEventListener('pointermove', (e) => {
@@ -1798,6 +1932,7 @@ slotEls.forEach((el, idx) => {
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) <= 6) return;
       drag.moved = true;                          // from here on it is a drag, not a tap
+      clearTimeout(drag.hold);
       state.selected = null;
       const shape = state.tray[drag.idx];
       buildProxy(shape, drag.cell);
@@ -1809,7 +1944,9 @@ slotEls.forEach((el, idx) => {
   el.addEventListener('pointerup', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(false); });
   el.addEventListener('pointercancel', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(true); });   // never drop on cancel
   el.addEventListener('lostpointercapture', (e) => { if (drag.active && e.pointerId === drag.pid) endDrag(true); });
-  el.addEventListener('keydown', (e) => {         // keyboard: Enter/Space selects a piece
+  el.addEventListener('contextmenu', (e) => e.preventDefault());   // a long press must not open the browser menu
+  el.addEventListener('keydown', (e) => {         // keyboard: Enter/Space selects a piece, T shows its top spots
+    if (e.key === 't' || e.key === 'T') { e.preventDefault(); holdTips(idx); return; }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (!state.tray[idx] || state.busy || state.over || auto.active) return;
@@ -1840,7 +1977,7 @@ function tapPlace(r, c) {
 function save() {
   store.set(KEY_SAVE, JSON.stringify({
     v: 3, board: state.board, tray: state.tray.map((s) => (s ? s.id : null)),
-    score: state.score, streak: state.streak, over: state.over, undo: state.undo
+    score: state.score, streak: state.streak, over: state.over, undo: state.undo, tips: state.tips
   }));
 }
 function validBoard(b) { return Array.isArray(b) && b.length === 9 && b.every((r) => Array.isArray(r) && r.length === 9 && r.every((v) => v === 0 || v === 1)); }
@@ -1855,12 +1992,13 @@ function load() {
     state.score = Math.max(0, Number(s.score) || 0);
     state.streak = Math.max(0, Number(s.streak) || 0);
     state.over = !!s.over;
+    state.tips = Number.isFinite(s.tips) ? Math.max(0, Math.min(TIPS.max, s.tips)) : TIPS.start;
     const arr = Array.isArray(s.undo) ? s.undo : [];
     state.undo = arr
       .filter((u) => u && validBoard(u.board) && Array.isArray(u.tray) && u.tray.length === 3)
       .slice(-MAX_UNDO)
       .map((u) => ({ board: u.board.map((r) => r.slice()), tray: u.tray.map((id) => (SHAPE_BY_ID.has(id) ? id : null)),
-                     score: Number(u.score) || 0, streak: Number(u.streak) || 0, best: Number(u.best) || 0 }));
+                     score: Number(u.score) || 0, streak: Number(u.streak) || 0, best: Number(u.best) || 0, tips: Number.isFinite(u.tips) ? u.tips : undefined }));
     if (state.tray.every((x) => !x)) dealTray();
     state.best = Math.max(state.best, state.score);
     return true;
@@ -1929,7 +2067,7 @@ window.addEventListener('keydown', (e) => {
     if ($('mdone').classList.contains('open')) { closeMarathonDone(); return; }
     if (auto.active) { stopAuto(); return; }
     if (drag.active) { cancelDrag(); return; }
-    if (state.selected !== null) { state.selected = null; clearPreview(); renderTray(); }
+    hideSpots(); if (state.selected !== null) { state.selected = null; clearPreview(); renderTray(); }
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     performUndo();
@@ -2079,7 +2217,7 @@ const perf = (() => {
   if (state.over) showGameOver(); else checkGameOver();
 
   // test hook (harmless): lets automated checks read the game state
-  window.__blockudoku = { showRoundCheck, roundMessage, getRound: () => round, orderTip, computeOrderTip, scheduleOrderTip, STAR, countSpots, renderSpots, preview, showPreview, clearPreview, movePoints, lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
+  window.__blockudoku = { holdTips, hideSpots, showSpots, spotReason, topUI, TIPS, drag, showRoundCheck, roundMessage, getRound: () => round, orderTip, computeOrderTip, scheduleOrderTip, STAR, countSpots, renderSpots, preview, showPreview, clearPreview, movePoints, lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
 })();
 
 })();
