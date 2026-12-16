@@ -94,6 +94,19 @@
   #perf.on { display: block; }
   #perf .ok { color: #4ade80; } #perf .warn { color: #fbbf24; } #perf .bad { color: #f87171; } #perf .dim { color: #94a3b8; }
   h1 { cursor: default; -webkit-user-select: none; user-select: none; }
+  /* Lite mode: for old / slow devices. No shadows, blur, gradients, animations or particles. */
+  html.lite *, html.lite *::before, html.lite *::after { animation: none !important; transition: none !important; text-shadow: none !important; }
+  html.lite .tile { background: var(--tile-mid); box-shadow: none; }
+  html.lite .tile::after { display: none; }
+  html.lite .tile.will-clear { background: #f59e0b; box-shadow: none; transform: none; }
+  html.lite .cell.near1::after, html.lite .cell.near2::after { box-sizing: border-box; box-shadow: none; }
+  html.lite .cell.near1::after { border: 2px solid var(--near1-ring); }
+  html.lite .cell.near2::after { border: 1.5px solid var(--near2-ring); }
+  html.lite .btn, html.lite .stat, html.lite .card, html.lite .primary, html.lite .board-frame, html.lite .tray-slot, html.lite .tray-slot.hinted, html.lite .tray-slot.selected { box-shadow: none !important; }
+  html.lite .tray-slot.unplayable { filter: none; opacity: .35; }
+  html.lite #drag-proxy { filter: none !important; will-change: auto; }
+  html.lite .modal { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(2,6,23,.82); }
+  html.lite #fx-canvas { display: none; }
 </style>
 </head>
 <body>
@@ -610,7 +623,7 @@ const particles = {
     fit();
   },
   burst(x, y, size) {
-    if (!this.ctx) return;
+    if (!this.ctx || (typeof lite !== 'undefined' && lite.on)) return;
     const colors = ['#3b82f6', '#60a5fa', '#fbbf24', '#f59e0b', '#ffffff'];
     for (let i = 0; i < 6; i++) {
       const a = (Math.PI * 2 * i) / 6 + (Math.random() - 0.5) * 0.5, sp = 1.4 + Math.random() * 2.8;
@@ -893,6 +906,7 @@ function pushUndo() {
 }
 
 function placePiece(slot, ar, ac, opts) {
+  lite.sample();
   if (state.busy || state.over) return false;
   const shape = state.tray[slot];
   if (!shape || !canPlace(state.board, shape, ar, ac)) return false;
@@ -1772,6 +1786,57 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('blur', cancelDrag);
 
 
+
+/* =====================================================================
+   10a. LITE MODE  (old / slow devices: no shadows, blur, glow animation, particles)
+   auto: switches on by itself if frames stay slow while playing. manual: tap the tagline 3x, or ?lite=1 / ?lite=0
+   ===================================================================== */
+const lite = (() => {
+  const KEY = 'blockudoku3_lite';              // '1' on, '0' off (never auto), unset = auto
+  let on = false, auto = true, busy = false, strikes = 0, samples = 0;
+  const root = document.documentElement;
+  function set(v, persist) {
+    on = !!v;
+    root.classList.toggle('lite', on);
+    if (persist) { store.set(KEY, on ? '1' : '0'); auto = false; }
+  }
+  /** called on every placed piece: measures the frame rate for ~1.2 s while the board animates */
+  function sample() {
+    if (on || !auto || busy || samples >= 8) return;
+    busy = true; samples++;
+    let last = 0, n = 0, sum = 0; const t0 = performance.now();
+    (function f(t) {
+      if (last) { n++; sum += t - last; }
+      last = t;
+      if (t - t0 < 1200 && !document.hidden) { requestAnimationFrame(f); return; }
+      busy = false;
+      if (document.hidden || n < 4) { samples--; return; }
+      const avg = sum / n;
+      strikes = avg > 45 ? strikes + 1 : 0;       // under ~22 fps
+      if (strikes >= 2) set(true, false);
+    })(t0);
+  }
+  function init() {
+    const saved = store.get(KEY);
+    if (saved === '1') set(true, false); else if (saved === '0') auto = false;
+    try {
+      const q = new URLSearchParams(location.search).get('lite');
+      if (q === '1') set(true, true); else if (q === '0') set(false, true);
+    } catch (e) {}
+    // 3 quick taps on the tagline toggle lite mode
+    const tg = document.querySelector('.tagline'); let taps = 0, tt = 0;
+    if (tg) tg.addEventListener('click', () => {
+      const n = Date.now(); taps = n - tt < 600 ? taps + 1 : 1; tt = n;
+      if (taps >= 3) {
+        taps = 0; set(!on, true);
+        const old = tg.textContent; tg.textContent = on ? 'Lite mode ON' : 'Lite mode OFF';
+        setTimeout(() => { tg.textContent = old; }, 1500);
+      }
+    });
+  }
+  return { init, set, sample, get on() { return on; } };
+})();
+
 /* =====================================================================
    10b. PERF OVERLAY  (tap the "Blockudoku" title 3x, or open the page with ?perf=1)
    ===================================================================== */
@@ -1810,7 +1875,7 @@ const perf = (() => {
     const l1 = span(cls(fps, 55, 40), fps.toFixed(0) + ' fps') + ' · ' + span(cls(avg, 17.5, 25, true), avg.toFixed(1) + 'ms') + span('dim', ' max ') + span(cls(maxDt, 34, 60, true), maxDt.toFixed(0)) +
       ' · ' + span(slow ? 'warn' : 'ok', slow + ' slow') + ' · ' + (obs ? longN + ' long/' + longMs.toFixed(0) + 'ms' : span('dim', 'long n/a'));
     const l2 = calls + ' calls/s · plan ' + (planN ? span(cls(planMs, 60, 200, true), planMs.toFixed(0) + 'ms') + span('dim', ' avg ' + planAvg.toFixed(0)) : span('dim', '–')) +
-      (performance.memory ? ' · ' + (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + 'MB' : '');
+      (performance.memory ? ' · ' + (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + 'MB' : '') + (lite.on ? ' · ' + span('warn', 'LITE') : '');
     const lines = l1 + '\n' + l2;
     el.innerHTML = lines;
     frames = 0; sumDt = 0; maxDt = 0; slow = 0; lastCalls = CALLS; lastT = now;
@@ -1857,11 +1922,12 @@ const perf = (() => {
   renderBoard(); renderTray(); updateHUD();
   applyCoach(coach.mode, false);
   initClaude();
+  lite.init();
   perf.init();
   if (state.over) showGameOver(); else checkGameOver();
 
   // test hook (harmless): lets automated checks read the game state
-  window.__blockudoku = { perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
+  window.__blockudoku = { lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
 })();
 
 })();
