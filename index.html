@@ -94,6 +94,15 @@
   #perf.on { display: block; }
   #perf .ok { color: #4ade80; } #perf .warn { color: #fbbf24; } #perf .bad { color: #f87171; } #perf .dim { color: #94a3b8; }
   h1 { cursor: default; -webkit-user-select: none; user-select: none; }
+  /* spot counters on the tray pieces (and the 2-step look-ahead while dragging) */
+  .tray-slot { position: relative; }
+  .spot { position: absolute; top: 4px; right: 5px; min-width: 18px; padding: 0 5px; border-radius: 99px; text-align: center; pointer-events: none;
+    font: 700 11px/16px -apple-system, system-ui, sans-serif; background: rgba(100,116,139,.2); color: var(--text-secondary); }
+  .spot.low { background: rgba(245,158,11,.28); color: #d97706; }
+  .spot.zero { background: rgba(239,68,68,.26); color: #ef4444; }
+  .spot.fut { box-shadow: inset 0 0 0 1.5px currentColor; }
+  .spot.first { background: rgba(59,130,246,.22); color: #2563eb; }
+  html.dark .spot.first { color: #60a5fa; }
   /* clear preview: outline of every row / column / box that would complete, plus a "+points" label */
   .unit-hl { position: absolute; box-sizing: border-box; border: 2px solid #f59e0b; border-radius: 6px; pointer-events: none; background: rgba(245,158,11,.06); }
   .clear-label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; text-align: center; white-space: nowrap;
@@ -828,6 +837,58 @@ function renderTray() {
     const maxDim = Math.max(shape.rows, shape.cols, 3);
     el.appendChild(miniShape(shape, Math.min(22, Math.floor(74 / maxDim))));
   });
+  renderSpots();
+  scheduleOrderTip();
+}
+/** number of legal positions of a shape on a board */
+function countSpots(board, shape) {
+  let n = 0;
+  for (let r = 0; r <= 9 - shape.rows; r++) for (let c = 0; c <= 9 - shape.cols; c++) if (canPlace(board, shape, r, c)) n++;
+  return n;
+}
+/** badge on every tray piece: legal spots now, or (future = counts after the previewed move) "→ n" */
+/* ---- order tip: a ★ on the piece that has to go first, shown only when the order really matters ----
+   (measured on human-like boards: "tightest first" was worse than random, so the engine decides) */
+const STAR = { gap: 12, beam: 48 };   // beam 48 matched the exhaustive first-move values in testing (the default beam 8 missed good first moves)                          // every other first piece must cost at least this much (same scale as COACH.ok)
+const orderTip = { key: '', slot: -1, timer: 0 };
+function trayKey() { return state.board.map((r) => r.join('')).join('') + '|' + state.tray.map((t) => (t ? t.id : '-')).join(','); }
+/** slot of the piece that must be placed first, or -1 when the order does not matter much */
+function computeOrderTip(board, tray) {
+  const ids = [], slotOf = {};
+  tray.forEach((t, i) => { if (t && !(t.id in slotOf) && canFit(board, t)) { slotOf[t.id] = i; ids.push(t.id); } });   // pieces that fit nowhere cannot be 'first'
+  if (ids.length < 2) return -1;
+  const vals = ids.map((id) => { const r = bot.planRound(board, tray, STAR.beam, undefined, id); return { id, v: r ? r.value : -Infinity }; });
+  vals.sort((x, y) => y.v - x.v);
+  return vals[0].v - vals[1].v >= STAR.gap ? slotOf[vals[0].id] : -1;
+}
+function scheduleOrderTip() {
+  clearTimeout(orderTip.timer);
+  if (!coach.mode || auto.active || state.over) { orderTip.key = ''; orderTip.slot = -1; return; }
+  const key = trayKey();
+  if (orderTip.key === key) return;
+  orderTip.key = ''; orderTip.slot = -1;
+  const run = () => {
+    if (key !== trayKey()) return;
+    if (drag.active || state.busy) { orderTip.timer = setTimeout(run, 250); return; }   // never compute while a piece is being dragged
+    orderTip.slot = computeOrderTip(state.board, state.tray); orderTip.key = key;
+    if (orderTip.slot >= 0) renderSpots();
+  };
+  orderTip.timer = setTimeout(run, 90);
+}
+function renderSpots(future) {
+  const counts = state.tray.map((sh) => (sh ? countSpots(state.board, sh) : null));
+  const star = !future && coach.mode >= 1 && orderTip.key && orderTip.key === trayKey() ? orderTip.slot : -1;
+  slotEls.forEach((el, i) => {
+    const shape = state.tray[i];
+    let b = el.querySelector('.spot');
+    if (!shape) { if (b) b.remove(); el.removeAttribute('title'); return; }
+    if (!b) { b = document.createElement('span'); el.appendChild(b); }
+    const f = future && future[i] != null ? future[i] : null;
+    const n = f != null ? f : counts[i];
+    b.className = 'spot' + (n === 0 ? ' zero' : n <= 2 ? ' low' : '') + (f != null ? ' fut' : '') + (i === star ? ' first' : '');
+    b.textContent = (f != null ? '→ ' : i === star ? '★ ' : '') + n;
+    if (i === star) el.title = 'Place this piece first'; else el.removeAttribute('title');
+  });
 }
 
 const fmt = (n) => n.toLocaleString();
@@ -869,13 +930,14 @@ function spawnCallout(rowF, colF, points, units, streak) {
 }
 
 /* ----- ghost + clear preview ----- */
-const preview = { key: '', variant: '', ghosts: [], hints: [], tiles: [], extras: [] };
+const preview = { key: '', variant: '', ghosts: [], hints: [], tiles: [], extras: [], spots: false };
 function clearPreview() {
   if (!preview.key) return;
   preview.ghosts.forEach((g) => g.remove());
   preview.hints.forEach((c) => c.classList.remove('clear-hint'));
   preview.tiles.forEach((t) => t.classList.remove('will-clear'));
   preview.extras.forEach((e) => e.remove());
+  if (preview.spots) { preview.spots = false; renderSpots(); }
   preview.key = ''; preview.variant = ''; preview.ghosts = []; preview.hints = []; preview.tiles = []; preview.extras = [];
 }
 function showPreview(shape, ar, ac, variant) {
@@ -897,6 +959,15 @@ function showPreview(shape, ar, ac, variant) {
     if (t) { t.classList.add('will-clear'); preview.tiles.push(t); }
   });
   if (units > 0 && !variant) showClearInfo(shape, ar, ac, units, list);
+  if (!variant) {                                  // 2-step look-ahead: how many spots do the other pieces keep after this move?
+    let slot = state.tray.indexOf(shape);
+    if (slot < 0) slot = state.tray.findIndex((t) => t && t.id === shape.id);
+    if (slot >= 0) {
+      const after = bot.simulate(state.board, shape, ar, ac).board;
+      renderSpots(state.tray.map((t, i) => (t && i !== slot ? countSpots(after, t) : null)));
+      preview.spots = true;
+    }
+  }
 }
 /** points a move would score (same formula as placePiece) */
 function movePoints(shape, units) {
@@ -951,6 +1022,8 @@ function placePiece(slot, ar, ac, opts) {
   hideGrade();
   const coachPre = coach.mode && !auto.active ? { board: state.board.map((r) => r.slice()), tray: state.tray.slice(), slot, ar, ac } : null;
   const coachToken = coach.token;
+  if (state.tray.every((t) => t)) round = { board: state.board.map((r) => r.slice()), tray: state.tray.slice(), moves: [] };   // a fresh tray = a new round
+  if (round) round.moves.push({ shape, row: ar, col: ac });
   if (!opts || opts.snapshot !== false) pushUndo();   // a Claude round passes snapshot:false after its first move
 
   for (const [dr, dc] of shape.cells) state.board[ar + dr][ac + dc] = 1;
@@ -984,7 +1057,8 @@ function placePiece(slot, ar, ac, opts) {
       state.board[r][c] = 0;
     });
   }
-  if (state.tray.every((s) => !s)) dealTray();
+  let finished = null;
+  if (state.tray.every((s) => !s)) { finished = round; round = null; dealTray(); }
 
   renderTray();
   updateHUD(prevScore);
@@ -996,6 +1070,7 @@ function placePiece(slot, ar, ac, opts) {
     checkGameOver();
   }
   if (coachPre) setTimeout(() => coachGrade(coachPre, coachToken), 40);
+  if (finished && coach.mode && !auto.active) setTimeout(() => showRoundCheck(finished), 160);
   return true;
 }
 
@@ -1023,6 +1098,7 @@ function performUndo() {
   state.selected = null; state.over = false;
   clearTimeout(overTimer);
   hideModal(gameoverEl);
+  if (round) { round.moves.pop(); if (!round.moves.length) round = null; }
   clearPreview(); renderBoard(); renderTray(); updateHUD(); save();
   sfx.pickup();
 }
@@ -1030,7 +1106,7 @@ function performUndo() {
 function newGame() {
   clearTimeout(fxTimer); fxTimer = null;
   clearTimeout(overTimer);
-  cancelDrag(); haltAuto(); clearHint(); resetStatus(); hideGrade();
+  cancelDrag(); haltAuto(); clearHint(); resetStatus(); hideGrade(); round = null;
   state.board = emptyBoard();
   state.score = 0; state.streak = 0; state.undo = []; state.selected = null; state.over = false; state.busy = false;
   dealTray();
@@ -1112,8 +1188,8 @@ const bot = {
   },
 
   /** Plans the given tray (null slots are skipped). Returns { moves: [{slot,row,col,units,gained}], value } or null. */
-  planRound(board, tray, beam, force) {
-    beam = beam || 8;                       // force = { shape, row, col }: the first move is fixed (used for grading)
+  planRound(board, tray, beam, force, onlyFirst) {
+    beam = beam || 8;                       // onlyFirst = shape id: only orders that start with this piece                       // force = { shape, row, col }: the first move is fixed (used for grading)
     const items = [];
     tray.forEach((shape, slot) => { if (shape) items.push({ slot, shape }); });
     if (!items.length) return null;
@@ -1134,6 +1210,7 @@ const bot = {
     let best = null;
     for (const order of orders) {
       if (force && order[0].shape.id !== force.shape.id) continue;
+      if (onlyFirst && order[0].shape.id !== onlyFirst) continue;
       let states = [{ board, moves: [], gained: 0, skipped: 0, key: 0 }];
       for (let oi = 0; oi < order.length; oi++) {
         const it = order[oi];
@@ -1188,6 +1265,27 @@ const bot = {
     const regret = Math.max(0, best.value - mine.value);
     const level = regret <= COACH.great ? 'great' : regret <= COACH.ok ? 'ok' : 'costly';
     return { regret, level, best, mine };
+  },
+
+  /** Rates a finished round: moves = [{shape,row,col}] in the order they were played, board/tray = the start of the round. */
+  roundCheck(board, tray, moves) {
+    const best = this.planRound(board, tray);
+    if (!best || !moves.length) return null;
+    const replay = (list) => {
+      let b = board, gained = 0;
+      for (const m of list) { const sim = this.simulate(b, m.shape, m.row, m.col); b = sim.board; gained += sim.gained; }
+      return { b, gained };
+    };
+    const mine = replay(moves);
+    const top = replay(best.moves.map((m) => ({ shape: tray[m.slot], row: m.row, col: m.col })));
+    const value = (r, n) => r.gained + this.cheap(r.b) + this.W.mob * this.mobility(r.b) - this.W.skip * Math.max(0, n);
+    const regret = Math.max(0, best.value - value(mine, 0));
+    const iso0 = this.stats(board).iso;
+    return {
+      regret, level: regret <= COACH.great ? 'great' : regret <= COACH.ok ? 'ok' : 'costly',
+      gained: mine.gained, bestGained: top.gained,
+      holes: this.stats(mine.b).iso - iso0, bestHoles: this.stats(top.b).iso - iso0
+    };
   }
 };
 
@@ -1230,7 +1328,7 @@ function showHint() {
 
 /* ----- Coach: board health chips + move grades (all offline) ----- */
 const COACH_NAMES = ['Off', 'Tips', 'Full'];
-const COACH_INFO = ['No coaching.', 'Health chips, plus a warning after costly moves.', 'Health chips, plus a grade after every move.'];
+const COACH_INFO = ['No coaching.', 'Health chips, a ★ when piece order matters, warnings after costly moves and rounds.', 'Health chips, a ★ when piece order matters, a grade after every move and round.'];
 const coach = { mode: 0, token: 0, timer: null };
 const CHIP_HELP = {
   holes: 'Holes: single empty cells that no piece can fill. They block their lines for good, so avoid creating them.',
@@ -1303,11 +1401,31 @@ function coachGrade(pre, token) {
   $('coach-chips').classList.add('hide'); box.classList.remove('hide');
   coach.timer = setTimeout(hideGrade, ms);
 }
+/* ---- round check: after the 3rd piece of a round, compare the round with the best one the engine can find ---- */
+let round = null;                                   // { board, tray, moves[] } of the round in progress
+function roundMessage(r) {
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  if (r.level === 'great') return { cls: 'good', ms: 5000, text: `✓ Clean round · +${r.gained}` + (r.holes > 0 ? ` (${plural(r.holes, 'hole')})` : '') };
+  if (r.level === 'ok') return { cls: 'mid', ms: 5000, text: `○ OK round · +${r.gained}` + (r.holes > 0 ? ` · ${plural(r.holes, 'hole')} made` : '') };
+  let why;
+  if (r.holes > r.bestHoles) why = `${plural(r.holes, 'hole')} made, a cleaner round existed`;
+  else if (r.bestGained - r.gained >= 8) why = `+${r.bestGained} was possible, you got +${r.gained}`;
+  else why = 'a stronger round existed';
+  return { cls: 'bad', ms: 9000, text: '⚠ Costly round · ' + why };
+}
+function showRoundCheck(done) {
+  if (!coach.mode || auto.active) return;
+  const r = bot.roundCheck(done.board, done.tray, done.moves);
+  if (!r || (coach.mode === 1 && r.level !== 'costly')) return;
+  const m = roundMessage(r);
+  setStatus(m.text, true, m.ms);
+  return r;
+}
 function applyCoach(mode, announce) {
   coach.mode = mode;
   hideGrade();
   const b = $('btn-coach'); b.dataset.mode = String(mode); b.title = 'Coach: ' + COACH_NAMES[mode];
-  renderCoach();
+  renderCoach(); renderSpots(); scheduleOrderTip();
   if (announce) setStatus(`🎓 Coach ${COACH_NAMES[mode]}: ${COACH_INFO[mode]}`, true, 5000);
 }
 
@@ -1961,7 +2079,7 @@ const perf = (() => {
   if (state.over) showGameOver(); else checkGameOver();
 
   // test hook (harmless): lets automated checks read the game state
-  window.__blockudoku = { preview, showPreview, clearPreview, movePoints, lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
+  window.__blockudoku = { showRoundCheck, roundMessage, getRound: () => round, orderTip, computeOrderTip, scheduleOrderTip, STAR, countSpots, renderSpots, preview, showPreview, clearPreview, movePoints, lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
 })();
 
 })();
