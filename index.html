@@ -94,6 +94,11 @@
   #perf.on { display: block; }
   #perf .ok { color: #4ade80; } #perf .warn { color: #fbbf24; } #perf .bad { color: #f87171; } #perf .dim { color: #94a3b8; }
   h1 { cursor: default; -webkit-user-select: none; user-select: none; }
+  /* clear preview: outline of every row / column / box that would complete, plus a "+points" label */
+  .unit-hl { position: absolute; box-sizing: border-box; border: 2px solid #f59e0b; border-radius: 6px; pointer-events: none; background: rgba(245,158,11,.06); }
+  .clear-label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; text-align: center; white-space: nowrap;
+    background: #f59e0b; color: #1f2937; border-radius: 9px; padding: 2px 8px; font-weight: 800; font-size: 14px; line-height: 1.15; }
+  .clear-label small { display: block; font-size: 10px; font-weight: 700; opacity: .8; letter-spacing: .02em; }
   /* Lite mode: for old / slow devices. No shadows, blur, gradients, animations or particles. */
   html.lite *, html.lite *::before, html.lite *::after { animation: none !important; transition: none !important; text-shadow: none !important; }
   html.lite .tile { background: var(--tile-mid); box-shadow: none; }
@@ -694,20 +699,20 @@ function withShape(board, shape, ar, ac) {
 /** Complete rows, columns and 3x3 boxes of a board. cells holds r*9+c. */
 function findClears(b) {
   CALLS++;
-  const cells = new Set();
+  const cells = new Set(), list = [];
   let units = 0;
-  for (let r = 0; r < 9; r++) if (b[r].every((v) => v === 1)) { units++; for (let c = 0; c < 9; c++) cells.add(r * 9 + c); }
+  for (let r = 0; r < 9; r++) if (b[r].every((v) => v === 1)) { units++; list.push({ k: 'r', i: r }); for (let c = 0; c < 9; c++) cells.add(r * 9 + c); }
   for (let c = 0; c < 9; c++) {
     let full = true;
     for (let r = 0; r < 9; r++) if (b[r][c] === 0) { full = false; break; }
-    if (full) { units++; for (let r = 0; r < 9; r++) cells.add(r * 9 + c); }
+    if (full) { units++; list.push({ k: 'c', i: c }); for (let r = 0; r < 9; r++) cells.add(r * 9 + c); }
   }
   for (let br = 0; br < 9; br += 3) for (let bc = 0; bc < 9; bc += 3) {
     let full = true;
     for (let r = 0; r < 3 && full; r++) for (let c = 0; c < 3; c++) if (b[br + r][bc + c] === 0) { full = false; break; }
-    if (full) { units++; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) cells.add((br + r) * 9 + bc + c); }
+    if (full) { units++; list.push({ k: 'b', i: br + bc / 3 }); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) cells.add((br + r) * 9 + bc + c); }
   }
-  return { cells, units };
+  return { cells, units, list };
 }
 
 /** Deals three pieces; guarantees that at least one fits (so a fresh tray never ends the game by itself). */
@@ -864,20 +869,21 @@ function spawnCallout(rowF, colF, points, units, streak) {
 }
 
 /* ----- ghost + clear preview ----- */
-const preview = { key: '', variant: '', ghosts: [], hints: [], tiles: [] };
+const preview = { key: '', variant: '', ghosts: [], hints: [], tiles: [], extras: [] };
 function clearPreview() {
   if (!preview.key) return;
   preview.ghosts.forEach((g) => g.remove());
   preview.hints.forEach((c) => c.classList.remove('clear-hint'));
   preview.tiles.forEach((t) => t.classList.remove('will-clear'));
-  preview.key = ''; preview.variant = ''; preview.ghosts = []; preview.hints = []; preview.tiles = [];
+  preview.extras.forEach((e) => e.remove());
+  preview.key = ''; preview.variant = ''; preview.ghosts = []; preview.hints = []; preview.tiles = []; preview.extras = [];
 }
 function showPreview(shape, ar, ac, variant) {
   const key = `${shape.id}:${ar}:${ac}:${variant || ''}`;
   if (key === preview.key) return;
   clearPreview();
   preview.key = key; preview.variant = variant || '';
-  const { cells } = findClears(withShape(state.board, shape, ar, ac));
+  const { cells, units, list } = findClears(withShape(state.board, shape, ar, ac));
   for (const [dr, dc] of shape.cells) {
     const r = ar + dr, c = ac + dc, g = document.createElement('div');
     g.className = 'ghost' + (cells.has(r * 9 + c) ? ' clearing' : '') + (variant ? ' ' + variant : '');
@@ -890,6 +896,34 @@ function showPreview(shape, ar, ac, variant) {
     const t = cell.querySelector('.tile');
     if (t) { t.classList.add('will-clear'); preview.tiles.push(t); }
   });
+  if (units > 0 && !variant) showClearInfo(shape, ar, ac, units, list);
+}
+/** points a move would score (same formula as placePiece) */
+function movePoints(shape, units) {
+  return shape.cells.length + (units > 0 ? 18 * units * units + state.streak * 10 : 0);
+}
+function showClearInfo(shape, ar, ac, units, list) {
+  const m = gridMetrics(), n = m.cell;
+  const box = (l, t, w, h) => {
+    const d = document.createElement('div'); d.className = 'unit-hl';
+    d.style.left = (m.offX + l * n) + 'px'; d.style.top = (m.offY + t * n) + 'px'; d.style.width = (w * n) + 'px'; d.style.height = (h * n) + 'px';
+    calloutsEl.appendChild(d); preview.extras.push(d);
+  };
+  for (const u of list) {
+    if (u.k === 'r') box(0, u.i, 9, 1);
+    else if (u.k === 'c') box(u.i, 0, 1, 9);
+    else box((u.i % 3) * 3, Math.floor(u.i / 3) * 3, 3, 3);
+  }
+  // label above the piece (below it if there is no room)
+  let minR = 9, maxR = 0, minC = 9, maxC = 0;
+  for (const [dr, dc] of shape.cells) { minR = Math.min(minR, ar + dr); maxR = Math.max(maxR, ar + dr); minC = Math.min(minC, ac + dc); maxC = Math.max(maxC, ac + dc); }
+  const lab = document.createElement('div'); lab.className = 'clear-label';
+  lab.innerHTML = '+' + movePoints(shape, units) + '<small>' + units + (units === 1 ? ' line' : ' lines') + '</small>';
+  let x = m.offX + ((minC + maxC + 1) / 2) * n, y = m.offY + minR * n - 4;
+  x = Math.min(m.wrapW - 34, Math.max(34, x));
+  if (y < 40) { y = m.offY + (maxR + 1) * n + 44; }
+  lab.style.left = x + 'px'; lab.style.top = y + 'px';
+  calloutsEl.appendChild(lab); preview.extras.push(lab);
 }
 
 /* =====================================================================
@@ -1927,7 +1961,7 @@ const perf = (() => {
   if (state.over) showGameOver(); else checkGameOver();
 
   // test hook (harmless): lets automated checks read the game state
-  window.__blockudoku = { lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
+  window.__blockudoku = { preview, showPreview, clearPreview, movePoints, lite, perf, coach, COACH, COACH_ROOM, applyCoach, renderCoach, healthStats, hideGrade, coachGrade, marathon, runMarathon, SPEEDS, auto, bot, runAuto, stopAuto, showHint, buildPrompt, randomShape, cloneShape, SHAPE_OBJS, state, placePiece, findClears, canFit, canPlace, SHAPES, newGame, performUndo, dealTray, renderBoard, renderTray, updateHUD, resolveAnchor, save };
 })();
 
 })();
