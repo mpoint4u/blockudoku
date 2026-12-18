@@ -1146,8 +1146,9 @@ const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const COACH = { great: 3, ok: 12, tight: 4, space: 0.06 };   // grading thresholds, calibrated by simulation
 
 /** Free, instant planner: beam search over piece order and placements. Powers Hint, the fallback and Claude's shortlist. */
+const CHARGE_F = [0, 1, 0.5, 0.2, 0, 0, 0, 0, 0, 0];   // value of a unit by its number of empty cells
 const bot = {
-  W: { iso: 8, tight: 2, filled: 0.5, mob: 40, skip: 1000 },
+  W: { iso: 8, tight: 2, filled: 0.5, mob: 40, skip: 1000, charge: 10 },
 
   simulate(board, shape, ar, ac) {
     CALLS++;
@@ -1175,7 +1176,22 @@ const bot = {
 
   cheap(b) {
     const t = this.stats(b);
-    return -this.W.iso * t.iso - this.W.tight * t.tight - this.W.filled * t.filled;
+    return -this.W.iso * t.iso - this.W.tight * t.tight - this.W.filled * t.filled + this.W.charge * this.charged(b);
+  },
+
+  /** "Charged" lines: rows, columns and boxes that are only 1-3 cells short of full. Several of them can be finished
+   *  in one move, and a clear pays 18 x groups^2, so combos are where the speed is. Tuned in about 1,400 simulated
+   *  games: weight 10 gave +11% score; from 12 up the engine scores faster but dies within ~100 moves. */
+  charged(b) {
+    CALLS++;
+    const re = [0, 0, 0, 0, 0, 0, 0, 0, 0], ce = [0, 0, 0, 0, 0, 0, 0, 0, 0], be = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (let r = 0; r < 9; r++) {
+      const row = b[r], bb = ((r / 3) | 0) * 3;
+      for (let c = 0; c < 9; c++) if (!row[c]) { re[r]++; ce[c]++; be[bb + ((c / 3) | 0)]++; }
+    }
+    let t = 0;
+    for (let i = 0; i < 9; i++) t += CHARGE_F[re[i]] + CHARGE_F[ce[i]] + CHARGE_F[be[i]];
+    return t;
   },
 
   /** 0..1: how many of the shapes (weighted by how often they are dealt) still have room, up to 4 spots each */
@@ -1429,7 +1445,7 @@ function coachGrade(pre, token) {
   if (coach.mode === 1 && gr.level !== 'costly') return;
   const ex = bot.explain(pre.board, pre.tray[pre.slot], pre.ar, pre.ac);
   const warn = ex.chips.find((c) => !c.good), good = ex.chips.find((c) => c.good && c.kind !== 'space') || ex.chips[0];
-  const bestFirst = gr.best.moves[0];
+  const bestFirst = gr.best.moves.find((m) => m.units > 0) || gr.best.moves[0];   // any clear in the best round (its order can differ)
   let text, cls, ms;
   if (gr.level === 'great') { text = '✓ Great move · ' + good.text; cls = 'good'; ms = 3000; }
   else if (gr.level === 'ok') { text = '○ OK move' + (warn ? ' · ' + warn.text : ''); cls = 'mid'; ms = 3000; }
